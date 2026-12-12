@@ -209,20 +209,7 @@ class RestDispatcher(ObjectDispatcher):
 
         # log.debug(f'Entering dispatch for remainder: {remainder} in controller {self}')
         if not hasattr(state, 'http_method'):
-            method = state.request.method.lower()
-            params = state.params
-
-            #conventional hack for handling methods which are not supported by most browsers
-            request_method = params.pop('_method', None)
-            if request_method:
-                request_method = request_method.lower()
-                #make certain that DELETE and PUT requests are not sent with GET
-                if method == 'get' and request_method == 'put':
-                    raise HTTPMethodNotAllowed
-                if method == 'get' and request_method == 'delete':
-                    raise HTTPMethodNotAllowed
-                method = request_method
-            state.http_method = method
+            state.http_method = state.request.method.lower()
 
         r = self._check_for_sub_controllers(state, remainder)
         if r is not None:
