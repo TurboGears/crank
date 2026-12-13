@@ -220,6 +220,19 @@ class TestDispatcher:
         assert state.http_method == 'post'
         assert state.params == {}, state.params
 
+    def test_method_override_preserves_repeated_query_params(self):
+        # dropping ?_method must not collapse repeated params into a plain
+        # dict: getall() has to keep returning every value
+        req = Request.blank('/?tag=a&tag=b&_method=post', method='GET')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'get_all'
+        assert state.http_method == 'get'
+        assert '_method' not in state.params
+        assert state.params.getall('tag') == ['a', 'b']
+
+
+
     def test_other_method(self):
         req = MockRequest('/other')
         state = DispatchState(req, self.dispatcher)
@@ -306,6 +319,18 @@ class TestDispatcherWithArgs:
         state = state.resolve()
         assert state.action.__name__ == 'post'
         assert state.params == {'x': '1'}, state.params
+
+    def test_method_override_preserves_repeated_post_params(self):
+        # same multi-value guarantee for repeated fields in a POST form body
+        req = Request.blank('/asdf', method='POST',
+                            body=b'item=1&item=2&_method=delete',
+                            content_type='application/x-www-form-urlencoded')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
+        assert '_method' not in state.params
+        assert state.params.getall('item') == ['1', '2']
 
     def test_put(self):
         req = MockRequest('/sub/asdf', method='put')
