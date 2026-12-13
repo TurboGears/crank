@@ -144,8 +144,10 @@ class TestDispatcher:
     def test_post_delete_method_override_ignored(self):
         req = MockRequest('/', params={'_method':'delete'}, method='post')
         state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPBadRequest):
-            state.resolve()
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
+        assert state.params == {}, state.params
 
     def test_get_delete(self):
         req = MockRequest('/delete', method='get')
@@ -170,8 +172,9 @@ class TestDispatcher:
     def test_put_method_override_ignored_on_post(self):
         req = MockRequest('/', params={'_method':'put'}, method='post')
         state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPBadRequest):
-            state.resolve()
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
 
     def test_put(self):
         req = MockRequest('/', method='put')
@@ -187,6 +190,15 @@ class TestDispatcher:
         state = state.resolve()
         assert state.action.__name__ == 'get_all'
         assert state.http_method == 'get'
+
+    def test_method_override_does_not_break_arg_matching(self):
+        # the leftover ?_method param must not make method_matches_args reject
+        # an otherwise valid request
+        req = MockRequest('/asdf', params={'_method':'get'}, method='get')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'get_one'
+        assert state.params == {}, state.params
 
     def test_other_method(self):
         req = MockRequest('/other')
@@ -220,8 +232,9 @@ class TestSimpleDispatcher:
     def test_delete_method_override_ignored(self):
         req = MockRequest('/', params={'_method':'delete'}, method='post')
         state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPBadRequest):
-            state.resolve()
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
 
 class TestEmbeddedRestDispatcher:
 
@@ -234,8 +247,10 @@ class TestEmbeddedRestDispatcher:
     def test_delete_method_override_ignored(self):
         req = MockRequest('/asdf/sub', params={'_method':'delete'}, method='post')
         state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPBadRequest):
-            state.resolve()
+        state = state.resolve()
+        assert state.action.__name__ == 'post', state.method
+        assert state.controller.__class__.__name__ == 'MockDispatcher', state.controller
+        assert state.params == {}, state.params
 
 class TestMinimalRestDispatcher:
 
@@ -264,6 +279,13 @@ class TestDispatcherWithArgs:
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'post'
+
+    def test_method_override_does_not_leak_into_kwargs(self):
+        req = MockRequest('/asdf', params={'_method':'delete', 'x':'1'}, method='post')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.params == {'x': '1'}, state.params
 
     def test_put(self):
         req = MockRequest('/sub/asdf', method='put')

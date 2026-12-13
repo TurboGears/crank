@@ -210,6 +210,9 @@ class RestDispatcher(ObjectDispatcher):
         # log.debug(f'Entering dispatch for remainder: {remainder} in controller {self}')
         if not hasattr(state, 'http_method'):
             state.http_method = state.request.method.lower()
+            #drop the legacy ?_method override without honouring it, so it
+            #neither selects the action nor leaks into the action params
+            state.params.pop('_method', None)
 
         r = self._check_for_sub_controllers(state, remainder)
         if r is not None:
