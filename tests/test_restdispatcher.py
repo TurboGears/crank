@@ -3,6 +3,7 @@ import pytest
 from crank.restdispatcher import RestDispatcher
 from crank.objectdispatcher import ObjectDispatcher
 from crank.dispatchstate import DispatchState
+from webob import Request
 from webob.exc import HTTPBadRequest, HTTPNotFound, HTTPMethodNotAllowed
 
 
@@ -198,6 +199,25 @@ class TestDispatcher:
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'get_one'
+        assert state.params == {}, state.params
+
+    def test_method_override_ignored_on_real_webob_request(self):
+        # on a real WebOb request state.params is a read-only NestedMultiDict,
+        # so ?_method must be dropped without mutating it in place
+        req = Request.blank('/?_method=post', method='GET')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'get_all'
+        assert state.http_method == 'get'
+        assert '_method' not in state.params
+
+    def test_method_override_duplicates_dropped_on_real_webob_request(self):
+        # a pop would remove only the first value, leaving a live _method
+        req = Request.blank('/?_method=delete&_method=put', method='POST')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
         assert state.params == {}, state.params
 
     def test_other_method(self):

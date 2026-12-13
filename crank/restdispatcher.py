@@ -211,8 +211,11 @@ class RestDispatcher(ObjectDispatcher):
         if not hasattr(state, 'http_method'):
             state.http_method = state.request.method.lower()
             #drop the legacy ?_method override without honouring it, so it
-            #neither selects the action nor leaks into the action params
-            state.params.pop('_method', None)
+            #neither selects the action nor leaks into the action params.
+            #rebuild params instead of popping: on real WebOb requests
+            #state.params is a read-only NestedMultiDict
+            if '_method' in state.params:
+                state.set_params({k: v for k, v in state.params.items() if k != '_method'})
 
         r = self._check_for_sub_controllers(state, remainder)
         if r is not None:
