@@ -6,6 +6,7 @@ combines controller decoration for TG-Controller behavior.
 """
 from inspect import ismethod
 from webob.exc import HTTPBadRequest, HTTPMethodNotAllowed
+from webob.multidict import MultiDict
 from crank.util import get_argspec, method_matches_args
 from crank.objectdispatcher import ObjectDispatcher
 
@@ -209,20 +210,14 @@ class RestDispatcher(ObjectDispatcher):
 
         # log.debug(f'Entering dispatch for remainder: {remainder} in controller {self}')
         if not hasattr(state, 'http_method'):
-            method = state.request.method.lower()
-            params = state.params
-
-            #conventional hack for handling methods which are not supported by most browsers
-            request_method = params.pop('_method', None)
-            if request_method:
-                request_method = request_method.lower()
-                #make certain that DELETE and PUT requests are not sent with GET
-                if method == 'get' and request_method == 'put':
-                    raise HTTPMethodNotAllowed
-                if method == 'get' and request_method == 'delete':
-                    raise HTTPMethodNotAllowed
-                method = request_method
-            state.http_method = method
+            state.http_method = state.request.method.lower()
+            #drop the legacy ?_method override without honouring it, so it
+            #neither selects the action nor leaks into the action params.
+            #rebuild params instead of popping: on real WebOb requests
+            #state.params is a read-only NestedMultiDict. Rebuild as a
+            #MultiDict so repeated params keep their multi-value semantics.
+            if '_method' in state.params:
+                state.set_params(MultiDict((k, v) for k, v in state.params.items() if k != '_method'))
 
         r = self._check_for_sub_controllers(state, remainder)
         if r is not None:

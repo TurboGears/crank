@@ -3,6 +3,7 @@ import pytest
 from crank.restdispatcher import RestDispatcher
 from crank.objectdispatcher import ObjectDispatcher
 from crank.dispatchstate import DispatchState
+from webob import Request
 from webob.exc import HTTPBadRequest, HTTPNotFound, HTTPMethodNotAllowed
 
 
@@ -141,11 +142,13 @@ class TestDispatcher:
         state = state.resolve()
         assert state.action.__name__ == 'post_delete'
 
-    def test_post_delete_hacky(self):
+    def test_post_delete_method_override_ignored(self):
         req = MockRequest('/', params={'_method':'delete'}, method='post')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
-        assert state.action.__name__ == 'post_delete'
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
+        assert state.params == {}, state.params
 
     def test_get_delete(self):
         req = MockRequest('/delete', method='get')
@@ -153,29 +156,82 @@ class TestDispatcher:
         state = state.resolve()
         assert state.action.__name__ == 'get_delete'
 
-    def test_delete_hack_bad_get(self):
+    def test_delete_method_override_ignored_on_get(self):
         req = MockRequest('/', params={'_method':'delete'}, method='get')
         state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPMethodNotAllowed):
-            state = state.resolve()
+        state = state.resolve()
+        assert state.action.__name__ == 'get_all'
+        assert state.http_method == 'get'
 
-    def test_put_hack_bad_get(self):
+    def test_put_method_override_ignored_on_get(self):
         req = MockRequest('/', params={'_method':'put'}, method='get')
         state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPMethodNotAllowed):
-            state = state.resolve()
+        state = state.resolve()
+        assert state.action.__name__ == 'get_all'
+        assert state.http_method == 'get'
 
-    def test_put(self):
+    def test_put_method_override_ignored_on_post(self):
         req = MockRequest('/', params={'_method':'put'}, method='post')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
-        assert state.action.__name__ == 'put', state.method
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
 
     def test_put(self):
         req = MockRequest('/', method='put')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'put', state.method
+
+    def test_post_method_override_ignored_on_get(self):
+        # a GET request must never reach a state-changing post() handler,
+        # even when ?_method=post is supplied
+        req = MockRequest('/', params={'_method':'post'}, method='get')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'get_all'
+        assert state.http_method == 'get'
+
+    def test_method_override_does_not_break_arg_matching(self):
+        # the leftover ?_method param must not make method_matches_args reject
+        # an otherwise valid request
+        req = MockRequest('/asdf', params={'_method':'get'}, method='get')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'get_one'
+        assert state.params == {}, state.params
+
+    def test_method_override_ignored_on_real_webob_request(self):
+        # on a real WebOb request state.params is a read-only NestedMultiDict,
+        # so ?_method must be dropped without mutating it in place
+        req = Request.blank('/?_method=post', method='GET')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'get_all'
+        assert state.http_method == 'get'
+        assert '_method' not in state.params
+
+    def test_method_override_duplicates_dropped_on_real_webob_request(self):
+        # a pop would remove only the first value, leaving a live _method
+        req = Request.blank('/?_method=delete&_method=put', method='POST')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
+        assert state.params == {}, state.params
+
+    def test_method_override_preserves_repeated_query_params(self):
+        # dropping ?_method must not collapse repeated params into a plain
+        # dict: getall() has to keep returning every value
+        req = Request.blank('/?tag=a&tag=b&_method=post', method='GET')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'get_all'
+        assert state.http_method == 'get'
+        assert '_method' not in state.params
+        assert state.params.getall('tag') == ['a', 'b']
+
+
 
     def test_other_method(self):
         req = MockRequest('/other')
@@ -206,11 +262,12 @@ class TestSimpleDispatcher:
         state = state.resolve()
         assert state.action.__name__ == 'delete'
 
-    def test_delete_hacky(self):
+    def test_delete_method_override_ignored(self):
         req = MockRequest('/', params={'_method':'delete'}, method='post')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
-        assert state.action.__name__ == 'delete'
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
 
 class TestEmbeddedRestDispatcher:
 
@@ -220,11 +277,11 @@ class TestEmbeddedRestDispatcher:
     def test_create(self):
         pass
 
-    def test_delete_hacky(self):
+    def test_delete_method_override_ignored(self):
         req = MockRequest('/asdf/sub', params={'_method':'delete'}, method='post')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
-        assert state.action.__name__ == 'post_delete', state.method
+        assert state.action.__name__ == 'post', state.method
         assert state.controller.__class__.__name__ == 'MockDispatcher', state.controller
         assert state.params == {}, state.params
 
@@ -255,6 +312,25 @@ class TestDispatcherWithArgs:
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'post'
+
+    def test_method_override_does_not_leak_into_kwargs(self):
+        req = MockRequest('/asdf', params={'_method':'delete', 'x':'1'}, method='post')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.params == {'x': '1'}, state.params
+
+    def test_method_override_preserves_repeated_post_params(self):
+        # same multi-value guarantee for repeated fields in a POST form body
+        req = Request.blank('/asdf', method='POST',
+                            body=b'item=1&item=2&_method=delete',
+                            content_type='application/x-www-form-urlencoded')
+        state = DispatchState(req, self.dispatcher)
+        state = state.resolve()
+        assert state.action.__name__ == 'post'
+        assert state.http_method == 'post'
+        assert '_method' not in state.params
+        assert state.params.getall('item') == ['1', '2']
 
     def test_put(self):
         req = MockRequest('/sub/asdf', method='put')
@@ -343,17 +419,17 @@ class TestCustomMethodDispatcher:
         state = state.resolve()
         assert state.action.__name__ == 'post_custom', state.method
 
-    def test_post_hacky(self):
+    def test_custom_method_override_ignored_on_post(self):
         req = MockRequest('/', params={'_method':'custom'}, method='post')
         state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post_custom', state.method
+        with pytest.raises(HTTPNotFound):
+            state.resolve()
 
-    def test_get_hacky(self):
+    def test_custom_method_override_ignored_on_get(self):
         req = MockRequest('/', params={'_method':'custom'}, method='get')
         state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_custom', state.method
+        with pytest.raises(HTTPNotFound):
+            state.resolve()
 
     def test_get_url(self):
         req = MockRequest('/custom')
@@ -379,11 +455,11 @@ class TestSubCustomMethodDispatcher:
     def test_create(self):
         pass
 
-    def test_get_url(self):
+    def test_custom_method_override_ignored_on_get(self):
         req = MockRequest('/sub', params={'_method':'custom'}, method='get')
         state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_custom', state.method
+        with pytest.raises(HTTPNotFound):
+            state.resolve()
 
 class SubNoGet(RestDispatcher):
     pass
