@@ -823,6 +823,29 @@ class MockGetVerbHelperDispatcher(RestDispatcher):
         pass
 
 
+class MockVerbNamedSubDispatcher(RestDispatcher):
+
+    def get_one(self, mock_id):
+        pass
+
+
+class MockVerbNamedSubRootDispatcher(RestDispatcher):
+    delete = MockVerbNamedSubDispatcher()
+
+
+class MockStoreWithGetPostHelper(RestDispatcher):
+
+    def get_post(self, mock_id):
+        pass
+
+    def post(self, mock_id):
+        pass
+
+
+class MockGetPostHelperRootDispatcher(RestDispatcher):
+    store = MockStoreWithGetPostHelper()
+
+
 class TestGetStateChangingVerbs:
 
     def setup_method(self, method):
@@ -872,3 +895,24 @@ class TestGetStateChangingVerbs:
         req = MockRequest('/post', method='get')
         state = DispatchState(req, MockGetVerbHelperDispatcher()).resolve()
         assert state.action.__name__ == 'get_post'
+
+    def test_get_verb_named_sub_controller_is_traversable(self):
+        # a sub-controller named after a reserved verb is a plain attribute
+        # holding a dispatcher object, not a bound method, so GET must still
+        # traverse into it instead of raising HTTPMethodNotAllowed
+        dispatcher = MockVerbNamedSubRootDispatcher()
+        req = MockRequest('/delete/1', method='get')
+        state = DispatchState(req, dispatcher).resolve()
+        assert state.controller is dispatcher.delete
+        assert state.action == dispatcher.delete.get_one
+        assert state.remainder == ['1']
+
+    def test_get_nested_get_verb_helper_still_dispatches(self):
+        # a nested get_<verb> helper stays reachable via GET even when the
+        # state-changing verb method exists too
+        dispatcher = MockGetPostHelperRootDispatcher()
+        req = MockRequest('/store/1/post', method='get')
+        state = DispatchState(req, dispatcher).resolve()
+        assert state.controller is dispatcher.store
+        assert state.action == dispatcher.store.get_post
+        assert state.remainder == ['1']
