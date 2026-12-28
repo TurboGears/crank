@@ -11,6 +11,11 @@ from crank.util import get_argspec, method_matches_args
 from crank.objectdispatcher import ObjectDispatcher
 
 
+# State-changing REST verbs: a GET or HEAD request must never be dispatched
+# to these, even when their name appears in the URL path.
+_STATE_CHANGING_VERBS = frozenset({'post', 'put', 'patch', 'delete', 'post_delete'})
+
+
 class RestDispatcher(ObjectDispatcher):
     """Defines a restful interface for a set of HTTP verbs.
     Please see RestController for a rundown of the controller
@@ -120,6 +125,9 @@ class RestDispatcher(ObjectDispatcher):
         if get_method:
             new_remainder = remainder[:-1]
             if method_matches_args(get_method, state.params, new_remainder, self._use_lax_params):
+                # the bare-name fallback must not reach a state-changing verb
+                if method_name in _STATE_CHANGING_VERBS and not self._is_exposed(current_controller, f'get_{method_name}'):
+                    raise HTTPMethodNotAllowed
                 state.set_action(get_method, new_remainder)
                 return state
 
@@ -170,6 +178,10 @@ class RestDispatcher(ObjectDispatcher):
 
         current_path = state.translate_path_piece(remainder[0])
         if self._is_exposed(current_controller, current_path):
+            if current_path in _STATE_CHANGING_VERBS:
+                # a GET request may not invoke a state-changing verb
+                # named as the first path segment
+                raise HTTPMethodNotAllowed
             state.set_action(getattr(current_controller, current_path), remainder[1:])
             return state
 

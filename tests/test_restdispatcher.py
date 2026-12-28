@@ -766,3 +766,153 @@ def test_patch_skips_post_patch_but_custom_verbs_keep_post_fallback(method, acti
                           PostVerbFallbackDispatcher()).resolve()
 
     assert state.action.__name__ == action
+
+
+class MockStoreDispatcher(RestDispatcher):
+
+    def get_one(self, mock_id):
+        pass
+
+    def post(self, mock_id):
+        pass
+
+    def put(self, mock_id):
+        pass
+
+    def patch(self, mock_id):
+        pass
+
+    def delete(self, mock_id):
+        pass
+
+    def post_delete(self, mock_id):
+        pass
+
+
+class MockStoreRootDispatcher(RestDispatcher):
+    store = MockStoreDispatcher()
+
+    def post(self):
+        pass
+
+    def put(self):
+        pass
+
+    def patch(self):
+        pass
+
+    def delete(self):
+        pass
+
+    def post_delete(self):
+        pass
+
+
+class MockGetVerbHelperDispatcher(RestDispatcher):
+
+    def get_post(self):
+        pass
+
+    def post(self):
+        pass
+
+    def get_delete(self, mock_id):
+        pass
+
+    def delete(self, mock_id):
+        pass
+
+
+class MockVerbNamedSubDispatcher(RestDispatcher):
+
+    def get_one(self, mock_id):
+        pass
+
+
+class MockVerbNamedSubRootDispatcher(RestDispatcher):
+    delete = MockVerbNamedSubDispatcher()
+
+
+class MockStoreWithGetPostHelper(RestDispatcher):
+
+    def get_post(self, mock_id):
+        pass
+
+    def post(self, mock_id):
+        pass
+
+
+class MockGetPostHelperRootDispatcher(RestDispatcher):
+    store = MockStoreWithGetPostHelper()
+
+
+class TestGetStateChangingVerbs:
+
+    def setup_method(self, method):
+        self.dispatcher = MockStoreRootDispatcher()
+
+    @pytest.mark.parametrize('path', ('/delete', '/post', '/put', '/patch', '/post_delete'))
+    def test_get_direct_state_changing_verb_is_not_allowed(self, path):
+        req = MockRequest(path, method='get')
+        state = DispatchState(req, self.dispatcher)
+        with pytest.raises(HTTPMethodNotAllowed):
+            state.resolve()
+
+    @pytest.mark.parametrize('path', (
+        '/store/1/delete', '/store/1/post_delete', '/store/1/put', '/store/1/patch', '/store/post',
+    ))
+    def test_get_nested_state_changing_verb_is_not_allowed(self, path):
+        req = MockRequest(path, method='get')
+        state = DispatchState(req, self.dispatcher)
+        with pytest.raises(HTTPMethodNotAllowed):
+            state.resolve()
+
+    @pytest.mark.parametrize('path', ('/delete/1', '/post/1'))
+    def test_get_state_changing_verb_as_first_segment_is_not_allowed(self, path):
+        req = MockRequest(path, method='get')
+        state = DispatchState(req, self.dispatcher)
+        with pytest.raises(HTTPMethodNotAllowed):
+            state.resolve()
+
+    @pytest.mark.parametrize('path', ('/delete', '/post', '/store/1/delete', '/store/post'))
+    def test_head_never_invokes_state_changing_verb(self, path):
+        # HEAD requests never enter the GET fallback; they must not reach
+        # a state-changing verb through the URL path either
+        req = MockRequest(path, method='HEAD')
+        state = DispatchState(req, self.dispatcher)
+        with pytest.raises(HTTPNotFound):
+            state.resolve()
+
+    def test_get_delete_helper_still_dispatches(self):
+        # get_delete keeps working via GET even when delete() exists too
+        req = MockRequest('/123/delete', method='get')
+        state = DispatchState(req, MockGetVerbHelperDispatcher()).resolve()
+        assert state.action.__name__ == 'get_delete'
+        assert state.remainder == ['123']
+
+    def test_get_verb_helper_still_dispatches(self):
+        # a get_<verb> helper stays reachable via GET for reserved verb names
+        req = MockRequest('/post', method='get')
+        state = DispatchState(req, MockGetVerbHelperDispatcher()).resolve()
+        assert state.action.__name__ == 'get_post'
+
+    def test_get_verb_named_sub_controller_is_traversable(self):
+        # a sub-controller named after a reserved verb is a plain attribute
+        # holding a dispatcher object, not a bound method, so GET must still
+        # traverse into it instead of raising HTTPMethodNotAllowed
+        dispatcher = MockVerbNamedSubRootDispatcher()
+        req = MockRequest('/delete/1', method='get')
+        state = DispatchState(req, dispatcher).resolve()
+        assert state.controller is dispatcher.delete
+        assert state.action == dispatcher.delete.get_one
+        assert state.remainder == ['1']
+
+    def test_get_nested_get_verb_helper_still_dispatches(self):
+        # a nested get_<verb> helper stays reachable via GET even when the
+        # state-changing verb method exists too
+        dispatcher = MockGetPostHelperRootDispatcher()
+        req = MockRequest('/store/1/post', method='get')
+        state = DispatchState(req, dispatcher).resolve()
+        assert state.controller is dispatcher.store
+        assert state.action == dispatcher.store.get_post
+        assert state.remainder == ['1']
