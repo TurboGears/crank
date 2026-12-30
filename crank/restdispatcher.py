@@ -1,242 +1,151 @@
 """
-This module contains the RestDispatcher implementation
-
-Rest controller provides a RESTful dispatch mechanism, and
-combines controller decoration for TG-Controller behavior.
+REST dispatch for collection and member resources, named actions and mounts.
 """
-from inspect import ismethod
-from webob.exc import HTTPBadRequest, HTTPMethodNotAllowed
+from inspect import Parameter, ismethod, signature
+from webob.exc import HTTPBadRequest, HTTPMethodNotAllowed, HTTPNotFound
 from webob.multidict import MultiDict
 from crank.util import get_argspec, method_matches_args
 from crank.objectdispatcher import ObjectDispatcher
 
 
-# State-changing REST verbs: a GET or HEAD request must never be dispatched
-# to these, even when their name appears in the URL path.
-_STATE_CHANGING_VERBS = frozenset({'post', 'put', 'patch', 'delete', 'post_delete'})
+_MEMBER_MUTATIONS = frozenset({'put', 'patch', 'delete'})
+_ARGUMENT_ERRORS = {'post': HTTPBadRequest, 'put': HTTPBadRequest, 'patch': HTTPBadRequest}
+# IANA HTTP method names, including translated spellings, and retired aliases.
+_RESERVED_ACTIONS = frozenset({
+    'acl', 'baseline-control', 'baseline_control', 'bind', 'checkin', 'checkout',
+    'connect', 'copy', 'delete', 'get', 'head', 'label', 'link', 'lock', 'merge',
+    'mkactivity', 'mkcalendar', 'mkcol', 'mkredirectref', 'mkworkspace', 'move',
+    'options', 'orderpatch', 'patch', 'post', 'pri', 'propfind', 'proppatch', 'put',
+    'query', 'rebind', 'report', 'search', 'trace', 'unbind', 'uncheckout', 'unlink',
+    'unlock', 'update', 'updateredirectref', 'version-control', 'version_control',
+    'get_delete', 'post_delete',
+})
 
 
 class RestDispatcher(ObjectDispatcher):
-    """Defines a restful interface for a set of HTTP verbs.
-    Please see RestController for a rundown of the controller
-    methods used.
-    """
+    """Dispatch REST resources by request verb, not by handler name in the path."""
+
+    def _dispatch(self, state, remainder=None):
+        if remainder is None:
+            remainder = []
+        self._enter_controller(state, remainder)
+        if not hasattr(state, 'http_method'):
+            state.http_method = state.request.method.lower()
+            # WebOb's params are read-only; rebuild without losing repeated values.
+            if '_method' in state.params:
+                state.set_params(MultiDict((k, v) for k, v in state.params.items() if k != '_method'))
+
+        if remainder:
+            dispatched = self._dispatch_path(state, remainder)
+            if dispatched is not None:
+                return dispatched
+
+        verb = state.http_method
+        if len(remainder) <= 1:
+            if (remainder and verb == 'post') or (not remainder and verb in _MEMBER_MUTATIONS):
+                raise HTTPMethodNotAllowed
+
+            candidates = ()
+            if verb in ('get', 'head'):
+                candidates = ('get_one', 'get') if remainder else ('get_all', 'get', 'index')
+                if verb == 'head':
+                    candidates = ('head',) + candidates
+            elif verb in _MEMBER_MUTATIONS or verb in ('post', 'options'):
+                candidates = (verb,)
+
+            action = self._find_first_exposed(state.controller, candidates)
+            if action is not None:
+                if not self._action_matches_args(state, action, remainder):
+                    raise _ARGUMENT_ERRORS.get(verb, HTTPNotFound)
+                state.set_action(action, remainder)
+                return state
+            if verb in _MEMBER_MUTATIONS:
+                raise HTTPMethodNotAllowed
+
+        # Keep the shared hook stack, but never let it infer an index route.
+        if state._notfound_stack:
+            return self._dispatch_first_found_default_or_lookup(state, remainder)
+        if verb == 'post' and not remainder:
+            raise HTTPMethodNotAllowed
+        raise HTTPNotFound
+
+    def _dispatch_path(self, state, remainder):
+        dispatched = self._check_for_sub_controllers(state, remainder, variadic=False)
+        if dispatched is not None:
+            return dispatched
+
+        controller = state.controller
+        first = state.translate_path_piece(remainder[0])
+        if self._is_controller(controller, first):
+            return self._dispatch_controller(first, getattr(controller, first), state, remainder[1:])
+
+        reserved = mismatched = False
+        for offset, piece in enumerate(remainder[:2]):
+            name = state.translate_path_piece(piece) if offset else first
+            if name in _RESERVED_ACTIONS:
+                reserved = True
+            elif self._is_exposed(controller, name):
+                action = getattr(controller, name)
+                args = remainder[:offset] + remainder[offset + 1:]
+                if self._action_matches_args(state, action, args):
+                    state.set_action(action, args)
+                    return state
+                mismatched = True
+
+        # Scan for variadic mounts only once no named action has claimed its arguments.
+        dispatched = self._check_for_sub_controllers(state, remainder, variadic=True)
+        if dispatched is not None:
+            return dispatched
+        if reserved:
+            raise HTTPMethodNotAllowed
+        if mismatched:
+            raise _ARGUMENT_ERRORS.get(state.http_method, HTTPNotFound)
+
+    def _check_for_sub_controllers(self, state, remainder, *, variadic):
+        if len(remainder) < 2:
+            return
+        controller = state.controller
+        for name in ('get_one', 'get'):
+            parent_get = getattr(controller, name, None)
+            if ismethod(parent_get):
+                break
+        else:
+            return
+
+        fixed_args, var_args, _, _ = get_argspec(parent_get)
+        if bool(var_args) != variadic:
+            return
+        offsets = range(1, len(remainder)) if var_args else (len(fixed_args),)
+        for offset in offsets:
+            if not 0 < offset < len(remainder):
+                continue
+            mount = state.translate_path_piece(remainder[offset])
+            if self._is_controller(controller, mount):
+                state.add_routing_args(mount, remainder[:offset], fixed_args, var_args)
+                return self._dispatch_controller(mount, getattr(controller, mount), state, remainder[offset + 1:])
 
     def _find_first_exposed(self, controller, methods):
         for method in methods:
             if self._is_exposed(controller, method):
                 return getattr(controller, method)
 
-    def _handle_put_or_post(self, http_method, state, remainder):
-        current_controller = state.controller
-        if remainder:
-            current_path = remainder[0]
-            if self._is_exposed(current_controller, current_path):
-                state.set_action(getattr(current_controller, current_path), remainder[1:])
-                return state
-
-            if self._is_controller(current_controller, current_path):
-                current_controller = getattr(current_controller, current_path)
-                return self._dispatch_controller(current_path, current_controller, state, remainder[1:])
-
-        method = self._find_first_exposed(current_controller, [http_method])
-        if method:
-            if method_matches_args(method, state.params, remainder, self._use_lax_params):
-                state.set_action(method, remainder)
-                return state
-            raise HTTPBadRequest
-
-        return self._dispatch_first_found_default_or_lookup(state, remainder)
-
-    def _handle_delete(self, http_method, state, remainder):
-        current_controller = state.controller
-        method = self._find_first_exposed(current_controller, ('post_delete', 'delete'))
-
-        if method and method_matches_args(method, state.params, remainder, self._use_lax_params):
-            state.set_action(method, remainder)
-            return state
-
-        #you may not send a delete request to a non-delete function
-        if remainder and self._is_exposed(current_controller, remainder[0]):
-            raise HTTPMethodNotAllowed
-
-        # there might be a sub-controller with a delete method, let's go see
-        if remainder:
-            sub_controller = getattr(current_controller, remainder[0], None)
-            if sub_controller:
-                remainder = remainder[1:]
-                r = self._dispatch_controller(remainder[0], sub_controller, state, remainder)
-                if r:
-                    return r
-        return self._dispatch_first_found_default_or_lookup(state, remainder)
-
-    def _check_for_sub_controllers(self, state, remainder):
-        current_controller = state.controller
-        method = None
-        for find in ('get_one', 'get'):
-            if hasattr(current_controller, find):
-                method = find
-                break
-
-        if method is None:
-            return
-
-        fixed_args, var_args, kws, kw_args = get_argspec(getattr(current_controller, method))
-        fixed_arg_length = len(fixed_args)
-        if var_args:
-            for i, item in enumerate(remainder):
-                item = state.translate_path_piece(item)
-                if hasattr(current_controller, item) and self._is_controller(current_controller, item):
-                    current_controller = getattr(current_controller, item)
-                    state.add_routing_args(item, remainder[:i], fixed_args, var_args)
-                    return self._dispatch_controller(item, current_controller, state, remainder[i+1:])
-        elif fixed_arg_length< len(remainder) and hasattr(current_controller, remainder[fixed_arg_length]):
-            item = state.translate_path_piece(remainder[fixed_arg_length])
-            if hasattr(current_controller, item):
-                if self._is_controller(current_controller, item):
-                    state.add_routing_args(item, remainder, fixed_args, var_args)
-                    return self._dispatch_controller(item, getattr(current_controller, item),
-                                                     state, remainder[fixed_arg_length+1:])
-
-    def _handle_delete_edit_or_new(self, state, remainder):
-        method_name = remainder[-1]
-        if method_name not in ('new', 'edit', 'delete'):
-            return
-
-        if method_name == 'delete':
-            method_name = 'get_delete'
-
-        current_controller = state.controller
-
-        if self._is_exposed(current_controller, method_name):
-            method = getattr(current_controller, method_name)
-            new_remainder = remainder[:-1]
-            if method and method_matches_args(method, state.params, new_remainder, self._use_lax_params):
-                state.set_action(method, new_remainder)
-                return state
-
-    def _handle_custom_get(self, state, remainder):
-        controller = state.controller
-        method_name = remainder[-1]
-
-        current_controller = state.controller
-
-        get_method = self._find_first_exposed(current_controller, (f'get_{method_name}', method_name))
-        if get_method:
-            new_remainder = remainder[:-1]
-            if method_matches_args(get_method, state.params, new_remainder, self._use_lax_params):
-                # the bare-name fallback must not reach a state-changing verb
-                if method_name in _STATE_CHANGING_VERBS and not self._is_exposed(current_controller, f'get_{method_name}'):
-                    raise HTTPMethodNotAllowed
-                state.set_action(get_method, new_remainder)
-                return state
-
-    def _handle_custom_method(self, method, state, remainder):
-        current_controller = state.controller
-        method_name = method
-        http_method = state.request.method
-        method = self._find_first_exposed(current_controller, (f'{http_method}_{method_name}', method_name, f'post_{method_name}'))
-
-        if method and method_matches_args(method, state.params, remainder, self._use_lax_params):
-            state.set_action(method, remainder)
-            return state
-
-        # there might be a sub-controller with a custom method, let's go see
-        if remainder:
-            sub_controller = getattr(current_controller, remainder[0], None)
-            if sub_controller:
-                current = remainder[0]
-                remainder = remainder[1:]
-                r = self._dispatch_controller(current, sub_controller, state, remainder)
-                if r:
-                    return r
-        return self._dispatch_first_found_default_or_lookup(state, remainder)
-
-    def _handle_get(self, method, state, remainder):
-        current_controller = state.controller
-        if not remainder:
-            method = self._find_first_exposed(current_controller, ('get_all', 'get'))
-            if method:
-                state.set_action(method, remainder)
-                return state
-            if self._is_exposed(current_controller, 'get_one'):
-                method = current_controller.get_one
-                if method and method_matches_args(method, state.params, remainder, self._use_lax_params):
-                    state.set_action(method, remainder)
-                    return state
-            return self._dispatch_first_found_default_or_lookup(state, remainder)
-
-        #test for "delete", "edit" or "new"
-        r = self._handle_delete_edit_or_new(state, remainder)
-        if r is not None:
-            return r
-
-        #test for custom REST-like attribute
-        r = self._handle_custom_get(state, remainder)
-        if r is not None:
-            return r
-
-        current_path = state.translate_path_piece(remainder[0])
-        if self._is_exposed(current_controller, current_path):
-            if current_path in _STATE_CHANGING_VERBS:
-                # a GET request may not invoke a state-changing verb
-                # named as the first path segment
-                raise HTTPMethodNotAllowed
-            state.set_action(getattr(current_controller, current_path), remainder[1:])
-            return state
-
-        if self._is_controller(current_controller, current_path):
-            current_controller = getattr(current_controller, current_path)
-            return self._dispatch_controller(current_path, current_controller, state, remainder[1:])
-
-        method = self._find_first_exposed(current_controller, ('get_one', 'get'))
-        if method and method_matches_args(method, state.params, remainder, self._use_lax_params):
-            state.set_action(method, remainder)
-            return state
-
-        return self._dispatch_first_found_default_or_lookup(state, remainder)
-
-    _handler_lookup = {
-        'put':_handle_put_or_post,
-        'post':_handle_put_or_post,
-        'patch':_handle_put_or_post,
-        'delete':_handle_delete,
-        'get':_handle_get,
-        }
+    def _action_matches_args(self, state, action, remainder):
+        params = state.params
+        parameters = signature(action).parameters.values()
+        # Validate slots the shared matcher omits without changing the action's arguments.
+        positional_only = [p for p in parameters if p.kind == Parameter.POSITIONAL_ONLY]
+        if len(remainder) < sum(p.default is Parameter.empty for p in positional_only):
+            return False
+        keyword_only = {p.name: p.default for p in parameters if p.kind == Parameter.KEYWORD_ONLY}
+        if any(default is Parameter.empty and name not in params for name, default in keyword_only.items()):
+            return False
+        if keyword_only:
+            params = MultiDict((k, v) for k, v in params.items() if k not in keyword_only)
+        return method_matches_args(action, params, remainder[len(positional_only):], self._use_lax_params)
 
     def _is_controller(self, controller, name):
-        """
-        Override this function to define how an object is determined to be a
-        controller.
-        """
-        method = getattr(controller, name, None)
-        if method is not None:
-            return not ismethod(method)
-
-    def _dispatch(self, state, remainder=None):
-        """
-        This method defines how the object dispatch mechanism works, including
-        checking for security along the way.
-        """
-        self._enter_controller(state, remainder)
-
-        # log.debug(f'Entering dispatch for remainder: {remainder} in controller {self}')
-        if not hasattr(state, 'http_method'):
-            state.http_method = state.request.method.lower()
-            #drop the legacy ?_method override without honouring it, so it
-            #neither selects the action nor leaks into the action params.
-            #rebuild params instead of popping: on real WebOb requests
-            #state.params is a read-only NestedMultiDict. Rebuild as a
-            #MultiDict so repeated params keep their multi-value semantics.
-            if '_method' in state.params:
-                state.set_params(MultiDict((k, v) for k, v in state.params.items() if k != '_method'))
-
-        r = self._check_for_sub_controllers(state, remainder)
-        if r is not None:
-            return r
-
-        if state.http_method in self._handler_lookup.keys():
-            r = self._handler_lookup[state.http_method](self, state.http_method, state, remainder)
-        else:
-            r = self._handle_custom_method(state.http_method, state, remainder)
-        return r
+        """Override to define how an object is determined to be a controller."""
+        child = getattr(controller, name, None)
+        dispatch = getattr(child, '_dispatch', None)
+        # Bare child objects inherit dispatch; scalar attributes are not mounts.
+        return callable(dispatch) or (dispatch is None and not callable(child) and hasattr(child, '__dict__'))

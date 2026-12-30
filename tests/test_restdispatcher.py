@@ -1,918 +1,644 @@
-# encoding: utf-8
+from urllib.parse import urlencode
+
 import pytest
-from crank.restdispatcher import RestDispatcher
-from crank.objectdispatcher import ObjectDispatcher
-from crank.dispatchstate import DispatchState
 from webob import Request
-from webob.exc import HTTPBadRequest, HTTPNotFound, HTTPMethodNotAllowed
+from webob.exc import HTTPBadRequest, HTTPMethodNotAllowed, HTTPNotFound
+
+from crank.dispatchstate import DispatchState
+from crank.objectdispatcher import ObjectDispatcher
+from crank.restdispatcher import RestDispatcher
 
 
-
-class MockRequest(object):
-
-    def __init__(self, path, method='GET', params=None):
-        self.path_info = path
-        self.params = params
-        if params is None:
-            self.params = {}
-        self.method = method
-
-class MockDispatcher(RestDispatcher):
-
-    def post(self):
-        pass
-
-    def put(self):
-        pass
-
-    def post_delete(self):
-        pass
-
-    def get_delete(self):
-        pass
-
-    def get_one(self, mock_id):
-        pass
-
+class Users(RestDispatcher):
     def get_all(self):
         pass
 
-    def other(self):
+    def get_one(self, user_id):
         pass
 
-class MockEmbeddedRestDispatcherWithArgs(RestDispatcher):
-
-    def get_one(self, mock_id):
-        pass
-    def post(self, mock_id):
-        pass
-    def put(self, mock_id):
-        pass
-    def delete(self, mock_id):
+    def post(self, **params):
         pass
 
-class MockDispatcherWithArgs(RestDispatcher):
-
-    def post(self, arg1, **kw):
-        pass
-    def other(self, *args):
-        pass
-    sub = MockEmbeddedRestDispatcherWithArgs()
-
-
-class MockDispatcherWithVarArgs(RestDispatcher):
-    def get_one(self, *crazy_args):
-        pass
-    sub = MockDispatcher()
-
-
-class MockEmbeddedRestDispatcher(RestDispatcher):
-    def get_one(self, mock_id):
-        pass
-    sub = MockDispatcher()
-
-
-class MockSimpleDispatcher(RestDispatcher):
-
-    def get(self):
+    def put(self, user_id):
         pass
 
-    def post(self):
+    def patch(self, user_id):
         pass
 
-    def delete(self):
+    def delete(self, user_id):
         pass
 
-class MockMinimalRestDispatcher(RestDispatcher):
-    def get_one(self):
+    def options(self, user_id=None):
         pass
 
-class MockError(Exception):pass
-class MockRestDispatcherWithSecurity(RestDispatcher):
-    def _check_security(self):
-        raise MockError
-
-    def get_one(self, *args):
+    def new(self, *args):
         pass
 
-class MockRestDispatcherWithNestedSecurity(RestDispatcher):
-    withsec = MockRestDispatcherWithSecurity()
-
-    def get_all(self, *args):
+    def edit(self, user_id):
         pass
 
-class MockDispatcherWithLookupOnSecurity(ObjectDispatcher):
-    def _lookup(self, *args):
-        if 'direct' in args:
-            return MockRestDispatcherWithSecurity(), args[1:]
-        if 'nested' in args:
-            return MockRestDispatcherWithNestedSecurity(), args[1:]
-
-class TestDispatcher:
-
-    def setup_method(self, method):
-        self.dispatcher = MockDispatcher()
-
-    def test_create(self):
+    def approve(self, user_id, *args):
         pass
 
-    def test_get_all(self):
-        req = MockRequest('/')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-
-    def test_get_one(self):
-        req = MockRequest('/asdf')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_one'
-        assert state.params == {}, state.params
-        assert state.remainder == ['asdf'], state.remainder
-
-    def test_post(self):
-        req = MockRequest('/', method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-
-    def test_post_delete(self):
-        req = MockRequest('/', method='delete')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post_delete'
-
-    def test_post_delete_method_override_ignored(self):
-        req = MockRequest('/', params={'_method':'delete'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-        assert state.params == {}, state.params
-
-    def test_get_delete(self):
-        req = MockRequest('/delete', method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_delete'
-
-    def test_delete_method_override_ignored_on_get(self):
-        req = MockRequest('/', params={'_method':'delete'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
-
-    def test_put_method_override_ignored_on_get(self):
-        req = MockRequest('/', params={'_method':'put'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
-
-    def test_put_method_override_ignored_on_post(self):
-        req = MockRequest('/', params={'_method':'put'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-
-    def test_put(self):
-        req = MockRequest('/', method='put')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'put', state.method
-
-    def test_post_method_override_ignored_on_get(self):
-        # a GET request must never reach a state-changing post() handler,
-        # even when ?_method=post is supplied
-        req = MockRequest('/', params={'_method':'post'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
-
-    def test_method_override_does_not_break_arg_matching(self):
-        # the leftover ?_method param must not make method_matches_args reject
-        # an otherwise valid request
-        req = MockRequest('/asdf', params={'_method':'get'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_one'
-        assert state.params == {}, state.params
-
-    def test_method_override_ignored_on_real_webob_request(self):
-        # on a real WebOb request state.params is a read-only NestedMultiDict,
-        # so ?_method must be dropped without mutating it in place
-        req = Request.blank('/?_method=post', method='GET')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
-        assert '_method' not in state.params
-
-    def test_method_override_duplicates_dropped_on_real_webob_request(self):
-        # a pop would remove only the first value, leaving a live _method
-        req = Request.blank('/?_method=delete&_method=put', method='POST')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-        assert state.params == {}, state.params
-
-    def test_method_override_preserves_repeated_query_params(self):
-        # dropping ?_method must not collapse repeated params into a plain
-        # dict: getall() has to keep returning every value
-        req = Request.blank('/?tag=a&tag=b&_method=post', method='GET')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
-        assert '_method' not in state.params
-        assert state.params.getall('tag') == ['a', 'b']
-
-
-
-    def test_other_method(self):
-        req = MockRequest('/other')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'other', state.method
-
-class TestSimpleDispatcher:
-
-    def setup_method(self, method):
-        self.dispatcher = MockSimpleDispatcher()
-
-    def test_get(self):
-        req = MockRequest('/')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get'
-
-    def test_post(self):
-        req = MockRequest('/', method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-
-    def test_delete(self):
-        req = MockRequest('/', method='delete')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'delete'
-
-    def test_delete_method_override_ignored(self):
-        req = MockRequest('/', params={'_method':'delete'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-
-class TestEmbeddedRestDispatcher:
-
-    def setup_method(self, method):
-        self.dispatcher = MockEmbeddedRestDispatcher()
-
-    def test_create(self):
+    def get_edit(self, user_id):
         pass
 
-    def test_delete_method_override_ignored(self):
-        req = MockRequest('/asdf/sub', params={'_method':'delete'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post', state.method
-        assert state.controller.__class__.__name__ == 'MockDispatcher', state.controller
-        assert state.params == {}, state.params
-
-class TestMinimalRestDispatcher:
-
-    def setup_method(self, method):
-        self.dispatcher = MockMinimalRestDispatcher()
-
-    def test_create(self):
+    def post_edit(self, user_id):
         pass
 
-    def test_get_all_fallback_on_get_one(self):
-        req = MockRequest('/')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_one'
-
-class TestDispatcherWithArgs:
-
-    def setup_method(self, method):
-        self.dispatcher = MockDispatcherWithArgs()
-
-    def test_create(self):
+    def get_delete(self, user_id):
         pass
 
-    def test_post(self):
-        req = MockRequest('/asdf', method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-
-    def test_method_override_does_not_leak_into_kwargs(self):
-        req = MockRequest('/asdf', params={'_method':'delete', 'x':'1'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.params == {'x': '1'}, state.params
-
-    def test_method_override_preserves_repeated_post_params(self):
-        # same multi-value guarantee for repeated fields in a POST form body
-        req = Request.blank('/asdf', method='POST',
-                            body=b'item=1&item=2&_method=delete',
-                            content_type='application/x-www-form-urlencoded')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-        assert '_method' not in state.params
-        assert state.params.getall('item') == ['1', '2']
-
-    def test_put(self):
-        req = MockRequest('/sub/asdf', method='put')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'put', state.method
-
-    def test_delete(self):
-        req = MockRequest('/sub/asdf', method='delete')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'delete', state.method
-
-    def test_other(self):
-        req = MockRequest('/other', method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'other'
-
-    def test_other_with_get_method(self):
-        req = MockRequest('/other/something', params={'_method':'get'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'other', state.method
-
-    def test_post_bad(self):
-        req = MockRequest('/aaa/aaa', method='post')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPBadRequest):
-            state = state.resolve()
-
-    def test_other_delete_bad(self):
-        req = MockRequest('/other/asdf', method='delete')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPMethodNotAllowed):
-            state = state.resolve()
-
-    def test_other_delete_not_found(self):
-        req = MockRequest('/not_found', method='delete')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state = state.resolve()
-
-    def test_sub_get_one(self):
-        req = MockRequest('/sub/mid', method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_one'
-
-
-class TestDispatcherWithVarArgs:
-
-    def setup_method(self, method):
-        self.dispatcher = MockDispatcherWithVarArgs()
-
-    def test_create(self):
-        pass
-
-    def test_delete(self):
-        req = MockRequest('/asdf1/asdf2/asdf3/asdf4/sub')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all', state.method
-
-class MockCustomMethodDispatcher(RestDispatcher):
-
-    _custom_actions = ['custom']
-
-    def get_custom(self):
-        pass
-
-    def post_custom(self):
-        pass
-
-class TestCustomMethodDispatcher:
-
-    def setup_method(self, method):
-        self.dispatcher = MockCustomMethodDispatcher()
-
-    def test_create(self):
-        pass
-
-    def test_post(self):
-        req = MockRequest('/', method='custom')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post_custom', state.method
-
-    def test_custom_method_override_ignored_on_post(self):
-        req = MockRequest('/', params={'_method':'custom'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state.resolve()
-
-    def test_custom_method_override_ignored_on_get(self):
-        req = MockRequest('/', params={'_method':'custom'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state.resolve()
-
-    def test_get_url(self):
-        req = MockRequest('/custom')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_custom', state.method
-
-    def test_get_fail(self):
-        req = MockRequest('/not_found', params={'_method':'custom'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state = state.resolve()
-
-class SubCustomMethodDispatcher(MockDispatcher):
-
-    sub = MockCustomMethodDispatcher()
-
-class TestSubCustomMethodDispatcher:
-
-    def setup_method(self, method):
-        self.dispatcher = SubCustomMethodDispatcher()
-
-    def test_create(self):
-        pass
-
-    def test_custom_method_override_ignored_on_get(self):
-        req = MockRequest('/sub', params={'_method':'custom'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state.resolve()
-
-class SubNoGet(RestDispatcher):
-    pass
-
-class OtherSubCustomMethodDispatcher(MockDispatcher):
-    sub = SubNoGet()
-
-class TestSubNoGetDispatcher:
-
-    def setup_method(self, method):
-        self.dispatcher = OtherSubCustomMethodDispatcher()
-
-    def test_create(self):
-        pass
-
-    def test_get_not_found(self):
-        req = MockRequest('/sub', method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state = state.resolve()
-
-class TestEmptyDispatcher:
-    def setup_method(self, method):
-        self.dispatcher = SubNoGet()
-
-    def test_create(self):
-        pass
-
-    def test_get_not_found(self):
-        req = MockRequest('/sub', method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state = state.resolve()
-
-class TestRestWithSecurity:
-    def setup_method(self, method):
-        self.dispatcher = MockDispatcherWithLookupOnSecurity()
-
-    def test_check_security_with_lookup(self):
-        req = MockRequest('/direct/a')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(MockError):
-            state = state.resolve()
-
-    def test_check_security_with_nested_lookup(self):
-        req = MockRequest('/nested/withsec/a')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(MockError):
-            state = state.resolve()
-
-class TestRestWithLookup:
-    class RootController(ObjectDispatcher):
-        class rest(RestDispatcher):
-            class sub(ObjectDispatcher):
-                def method(self):
-                    pass
-            sub = sub()
-
-            def get(self, itemid):
-                return str(itemid)
-
-            def _lookup(self, *args, **kw):
-                return self.sub, args[1:]
-        rest = rest()
-
-    def setup_method(self, method):
-        self.dispatcher = self.RootController()
-
-    def test_rest_with_lookup(self):
-        req = MockRequest('/rest/somethingelse/method')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.controller.__class__.__name__ == 'sub', state.controller
-        assert state.action.__name__ == 'method', state.method
-
-    def test_rest_lookup_doesnt_mess_with_get(self):
-        req = MockRequest('/rest/25')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.controller.__class__.__name__ == 'rest', state.controller
-        assert state.action.__name__ == 'get', state.method
-
-    def test_rest_lookup_doesnt_mess_with_subcontroller(self):
-        req = MockRequest('/rest/sub/method')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.controller.__class__.__name__ == 'sub', state.controller
-        assert state.action.__name__ == 'method', state.method
-
-class TestRestCheckSecurity:
-    class RootController(ObjectDispatcher):
-        class rest(RestDispatcher):
-            def _check_security(self):
-                self.trace_security_visits.append(True)
-                return True
-
-            def get(self, itemid):
-                return str(itemid)
-
-        rest = rest()
-
-    def setup_method(self, method):
-        self.security_tracing = []
-        self.dispatcher = self.RootController()
-        self.dispatcher.rest.trace_security_visits = self.security_tracing
-
-    def test_rest_security_check_only_once(self):
-        req = MockRequest('/rest/25')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.controller.__class__.__name__ == 'rest', state.controller
-        assert state.action.__name__ == 'get', state.method
-        assert len(self.security_tracing) == 1, self.security_tracing
-
-
-class NestedBodyMethodDispatcher(RestDispatcher):
-    def post(self):
-        pass
-
-    def put(self):
-        pass
-
-    def patch(self):
+    def post_delete(self, user_id):
         pass
 
 
-class BodyMethodDispatcher(RestDispatcher):
-    nested = NestedBodyMethodDispatcher()
+@pytest.mark.parametrize('verb, path, action, args', (
+    ('GET', '/', 'get_all', []),
+    ('POST', '/', 'post', []),
+    ('OPTIONS', '/', 'options', []),
+    ('HEAD', '/', 'get_all', []),
+    ('GET', '/unknown-id', 'get_one', ['unknown-id']),
+    ('PUT', '/1', 'put', ['1']),
+    ('PATCH', '/1', 'patch', ['1']),
+    ('DELETE', '/1', 'delete', ['1']),
+    ('OPTIONS', '/1', 'options', ['1']),
+    ('HEAD', '/1', 'get_one', ['1']),
+))
+def test_resource_routes(verb, path, action, args):
+    users = Users()
+    state = DispatchState(Request.blank(path, method=verb), users).resolve()
+    assert state.action == getattr(users, action)
+    assert state.remainder == args
+    assert state.http_method == verb.lower()
 
-    def post(self, required, optional=None):
+
+@pytest.mark.parametrize('verb, path', (
+    ('PUT', '/'), ('PATCH', '/'), ('DELETE', '/'),
+    ('POST', '/1'), ('POST', '/1?_method=DELETE'),
+))
+def test_forbidden_resource_shapes_do_not_try_default(verb, path):
+    class WithDefault(Users):
+        def _default(self, *args):
+            pass
+
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(Request.blank(path, method=verb), WithDefault()).resolve()
+
+
+@pytest.mark.parametrize('verb, path', (
+    ('GET', '/get'), ('PUT', '/post'), ('GET', '/delete'), ('POST', '/delete'),
+    ('GET', '/head'), ('GET', '/options'), ('GET', '/connect'), ('GET', '/trace'),
+    ('POST', '/delete/1'), ('OPTIONS', '/1/get'), ('GET', '/1/post'),
+    ('GET', '/1/put'), ('DELETE', '/1/patch'), ('GET', '/1/delete'),
+    ('PATCH', '/1/delete'), ('HEAD', '/1/delete'), ('CUSTOM', '/1/delete'),
+    ('GET', '/get_delete'), ('GET', '/1/get_delete'),
+    ('POST', '/post_delete'), ('DELETE', '/1/post_delete'),
+))
+def test_verb_names_and_retired_aliases_are_not_path_actions(verb, path):
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(Request.blank(path, method=verb), Users()).resolve()
+
+
+class WithWebDAVMethods(Users):
+    def propfind(self, *args):
         pass
 
-    def put(self, required, optional=None):
-        pass
-
-    def patch(self, required, optional=None):
-        pass
-
-    def get_one(self, required):
-        pass
-
-    def delete(self, required):
-        pass
-
-    def custom(self, required):
-        pass
-
-    def direct(self, required):
+    def version_control(self, *args):
         pass
 
 
-class BodyMethodDefaultFallbackDispatcher(BodyMethodDispatcher):
-    def _default(self, *args, **kwargs):
+@pytest.mark.parametrize('verb, path, translator', (
+    ('GET', '/propfind', None), ('POST', '/1/propfind', None),
+    ('GET', '/version-control', None), ('POST', '/1/version-control', True),
+))
+def test_registered_method_names_are_reserved(verb, path, translator):
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(Request.blank(path, method=verb), WithWebDAVMethods(), path_translator=translator).resolve()
+
+
+def test_reserved_method_name_does_not_add_a_resource_handler():
+    with pytest.raises(HTTPNotFound):
+        DispatchState(Request.blank('/1', method='PROPFIND'), WithWebDAVMethods()).resolve()
+
+
+@pytest.mark.parametrize('verb', ('GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'CUSTOM'))
+@pytest.mark.parametrize('path, action, args', (
+    ('/new/delete', 'new', ['delete']),
+    ('/one.id/edit', 'edit', ['one.id']),
+    ('/one.id/approve/put/more.args', 'approve', ['one.id', 'put', 'more.args']),
+    ('/one.id/get-edit', 'get_edit', ['one.id']),
+))
+def test_named_actions_take_raw_args_without_verb_selection(verb, path, action, args):
+    users = Users()
+    state = DispatchState(Request.blank(path, method=verb), users,
+                          path_translator=True, strip_extension=False).resolve()
+    assert state.action == getattr(users, action)
+    assert state.remainder == args
+
+
+class Basic(RestDispatcher):
+    def get(self, user_id=None):
+        pass
+
+    def index(self, *args):
         pass
 
 
-class BodyMethodLookupTarget(ObjectDispatcher):
+class IndexOnly(RestDispatcher):
+    def index(self, *args):
+        pass
+
+
+@pytest.mark.parametrize('verb', ('GET', 'HEAD'))
+@pytest.mark.parametrize('controller, path, action, args', (
+    (Basic, '/', 'get', []),
+    (Basic, '/1', 'get', ['1']),
+    (IndexOnly, '/', 'index', []),
+))
+def test_get_resource_candidates(verb, controller, path, action, args):
+    controller = controller()
+    state = DispatchState(Request.blank(path, method=verb), controller).resolve()
+    assert state.action == getattr(controller, action)
+    assert state.remainder == args
+
+
+@pytest.mark.parametrize('verb, path', (
+    ('GET', '/unknown'), ('HEAD', '/unknown'), ('GET', '/one/two'),
+    ('OPTIONS', '/'), ('OPTIONS', '/1'), ('CUSTOM', '/'),
+))
+def test_implicit_index_is_not_a_rest_fallback(verb, path):
+    with pytest.raises(HTTPNotFound):
+        DispatchState(Request.blank(path, method=verb), IndexOnly()).resolve()
+
+
+@pytest.mark.parametrize('verb, path', (('GET', '/1/edit'), ('CUSTOM', '/')))
+def test_no_inferred_prefixed_actions(verb, path):
+    class PrefixedOnly(RestDispatcher):
+        def get_edit(self, user_id):
+            pass
+
+        def post_custom(self):
+            pass
+
+    with pytest.raises(HTTPNotFound):
+        DispatchState(Request.blank(path, method=verb), PrefixedOnly()).resolve()
+
+
+def test_get_one_is_not_a_collection_handler():
+    class MemberOnly(RestDispatcher):
+        def get_one(self, user_id=None):
+            pass
+
+    with pytest.raises(HTTPNotFound):
+        DispatchState(Request.blank('/'), MemberOnly()).resolve()
+
+
+@pytest.mark.parametrize('path, action, args', (
+    ('/', 'head', []), ('/1', 'head', ['1']), ('/1/edit', 'edit', ['1']),
+))
+def test_head_override_only_applies_to_resource_routes(path, action, args):
+    class WithHead(Users):
+        def head(self, user_id=None):
+            pass
+
+    controller = WithHead()
+    state = DispatchState(Request.blank(path, method='HEAD'), controller).resolve()
+    assert state.action == getattr(controller, action)
+    assert state.remainder == args
+    assert state.http_method == 'head'
+
+
+def test_head_override_mismatch_does_not_try_get():
+    class WithHead(Users):
+        def head(self):
+            pass
+
+    with pytest.raises(HTTPNotFound):
+        DispatchState(Request.blank('/1', method='HEAD'), WithHead()).resolve()
+
+
+class RequiredArgs(Basic):
+    def get_all(self, required):
+        pass
+
+    def get_one(self, user_id, required):
+        pass
+
+    def head(self, user_id, required):
+        pass
+
+    def post(self, required):
+        pass
+
+    def put(self, user_id, required):
+        pass
+
+    def patch(self, user_id, required):
+        pass
+
+    def delete(self, user_id, required):
+        pass
+
+    def edit(self, user_id, required):
+        pass
+
+    def _default(self, *args):
+        pass
+
+
+@pytest.mark.parametrize('verb, path, error', (
+    ('GET', '/', HTTPNotFound), ('GET', '/1', HTTPNotFound),
+    ('GET', '/1/edit', HTTPNotFound), ('DELETE', '/1', HTTPNotFound),
+    ('HEAD', '/', HTTPNotFound), ('HEAD', '/1', HTTPNotFound),
+    ('POST', '/', HTTPBadRequest), ('PUT', '/1', HTTPBadRequest),
+    ('PATCH', '/1', HTTPBadRequest), ('POST', '/1/edit', HTTPBadRequest),
+    ('POST', '/?required=yes&extra=no', HTTPBadRequest),
+))
+def test_signature_mismatch_does_not_try_another_action_or_default(verb, path, error):
+    with pytest.raises(error):
+        DispatchState(Request.blank(path, method=verb), RequiredArgs()).resolve()
+
+
+@pytest.mark.parametrize('verb, path, args', (
+    ('POST', '/?required=yes', []),
+    ('PUT', '/1?required=yes', ['1']),
+    ('PATCH', '/1?required=yes', ['1']),
+))
+def test_body_verbs_accept_required_path_and_keyword_arguments(verb, path, args):
+    controller = RequiredArgs()
+    state = DispatchState(Request.blank(path, method=verb), controller).resolve()
+    assert state.action == getattr(controller, verb.lower())
+    assert state.remainder == args
+    assert state.params['required'] == 'yes'
+
+
+def test_named_action_receives_positional_only_path_argument():
+    class Display(RestDispatcher):
+        def display(self, user_id, /):
+            return user_id
+
+    controller = Display()
+    state = DispatchState(Request.blank('/display/42'), controller).resolve()
+    assert state.action == controller.display
+    assert state.remainder == ['42']
+    assert state.action(*state.remainder, **state.params) == '42'
+    with pytest.raises(HTTPNotFound):
+        DispatchState(Request.blank('/display'), controller).resolve()
+
+
+class KeywordOnlyAction(RestDispatcher):
+    def approve(self, user_id, *, dry_run, notify='no'):
+        return user_id, dry_run, notify
+
+
+@pytest.mark.parametrize('params, notify', (
+    ({'dry_run': 'yes'}, 'no'),
+    ({'dry_run': 'yes', 'notify': 'yes'}, 'yes'),
+))
+def test_rest_action_receives_keyword_only_params(params, notify):
+    controller = KeywordOnlyAction()
+    request = Request.blank(f'/1/approve?{urlencode(params)}', method='POST')
+    state = DispatchState(request, controller).resolve()
+    assert state.action == controller.approve
+    assert state.remainder == ['1']
+    assert dict(state.params) == params
+    assert state.action(*state.remainder, **state.params) == ('1', 'yes', notify)
+
+
+@pytest.mark.parametrize('query, lax', (
+    ('notify=yes', False), ('notify=yes', True), ('dry_run=yes&extra=no', False),
+))
+def test_keyword_only_matching_requires_declared_args_and_respects_strictness(query, lax):
+    controller = KeywordOnlyAction()
+    controller._use_lax_params = lax
+    with pytest.raises(HTTPBadRequest):
+        DispatchState(Request.blank(f'/1/approve?{query}', method='POST'), controller).resolve()
+
+
+def test_keyword_only_matching_keeps_lax_params_for_the_caller():
+    controller = KeywordOnlyAction()
+    controller._use_lax_params = True
+    state = DispatchState(Request.blank('/1/approve?dry_run=yes&extra=no', method='POST'), controller).resolve()
+    assert state.action == controller.approve
+    assert state.remainder == ['1']
+    assert dict(state.params) == {'dry_run': 'yes', 'extra': 'no'}
+
+
+class Plain(ObjectDispatcher):
     def index(self):
         pass
 
+    def delete(self, *args):
+        pass
 
-class BodyMethodLookupFallbackDispatcher(BodyMethodDispatcher):
-    target = BodyMethodLookupTarget()
-
-    def _lookup(self, *args, **kwargs):
-        return self.target, args
-
-
-class AbsentBodyMethodDefaultFallbackDispatcher(RestDispatcher):
-    def _default(self, *args, **kwargs):
+    def view(self, *args):
         pass
 
 
-class AbsentBodyMethodLookupFallbackDispatcher(RestDispatcher):
-    target = BodyMethodLookupTarget()
-
-    def _lookup(self, *args, **kwargs):
-        return self.target, args
+class WithLookup(Basic):
+    def _lookup(self, *args):
+        return Plain(), args[1:]
 
 
-class MixedBodyMethodDispatcher(RestDispatcher):
-    def post(self, first, second):
+class WithDefault(WithLookup):
+    def _default(self, *args):
         pass
 
-    def put(self, first, second):
-        pass
-
-    def patch(self, first, second):
-        pass
-
-
-class PostVerbFallbackDispatcher(RestDispatcher):
-    def post_patch(self):
+    def post_delete(self, user_id):
         pass
 
     def post_custom(self):
         pass
 
-    def _default(self, *args, **kwargs):
+
+@pytest.mark.parametrize('controller, action, path, verb, args', (
+    (WithDefault, '_default', '/', 'POST', []),
+    (WithLookup, 'index', '/', 'POST', []),
+    (WithDefault, '_default', '/one/two/three', 'POST', ['one', 'two', 'three']),
+    (WithDefault, '_default', '/', 'CUSTOM', []),
+    (WithLookup, 'view', '/unknown/view/delete', 'HEAD', ['delete']),
+))
+def test_unmatched_routes_and_absent_collection_post_use_fallback(controller, action, path, verb, args):
+    state = DispatchState(Request.blank(path, method=verb), controller()).resolve()
+    assert state.action.__name__ == action
+    assert tuple(state.remainder) == tuple(args)
+
+
+@pytest.mark.parametrize('verb, path', (
+    ('PUT', '/1'), ('PATCH', '/1'), ('DELETE', '/1'), ('POST', '/'),
+))
+def test_absent_body_handler_without_fallback_is_not_allowed(verb, path):
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(Request.blank(path, method=verb), IndexOnly()).resolve()
+
+
+@pytest.mark.parametrize('verb', ('PUT', 'PATCH', 'DELETE'))
+def test_absent_member_mutation_does_not_try_fallback_or_delete_alias(verb):
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(Request.blank('/1', method=verb), WithDefault()).resolve()
+
+
+def test_collection_post_preserves_lookup_not_found():
+    class RejectingLookup(RestDispatcher):
+        def _lookup(self, *args):
+            raise HTTPNotFound
+
+    with pytest.raises(HTTPNotFound):
+        DispatchState(Request.blank('/', method='POST'), RejectingLookup()).resolve()
+
+
+class Orders(RestDispatcher):
+    def get_all(self):
+        pass
+
+    def get_one(self, order_id):
+        pass
+
+    def delete(self, order_id):
         pass
 
 
-@pytest.mark.parametrize('method', ('POST', 'PUT', 'PATCH'))
-def test_body_method_missing_required_argument_is_bad_request(method):
-    request = MockRequest('/', method=method)
-
-    with pytest.raises(HTTPBadRequest):
-        DispatchState(request, BodyMethodDispatcher()).resolve()
+class WithMounts(Users):
+    order_items = Orders()
+    plain = Plain()
 
 
-@pytest.mark.parametrize('method', ('POST', 'PUT', 'PATCH'))
-def test_body_method_mixed_path_and_keyword_missing_arg_is_bad_request(method):
-    request = MockRequest('/from-path', method=method, params={'first': 'from-param'})
-
-    with pytest.raises(HTTPBadRequest):
-        DispatchState(request, MixedBodyMethodDispatcher()).resolve()
-
-
-@pytest.mark.parametrize('method', ('POST', 'PUT', 'PATCH'))
-@pytest.mark.parametrize(
-    'path, params, remainder',
-    (
-        ('/from-path', {}, ['from-path']),
-        ('/', {'required': 'from-param'}, []),
-    ),
-)
-def test_body_method_accepts_required_path_or_keyword_argument(method, path, params, remainder):
-    state = DispatchState(MockRequest(path, method=method, params=params),
-                          BodyMethodDispatcher()).resolve()
-
-    assert state.action.__name__ == method.lower()
-    assert state.remainder == remainder
+@pytest.mark.parametrize('verb, path, action, args, routing_args', (
+    ('GET', '/raw.id/order-items/', 'get_all', [], {'user_id': 'raw.id'}),
+    ('GET', '/options/order-items/', 'get_all', [], {'user_id': 'options'}),
+    ('GET', '/1/order-items/5', 'get_one', ['5'], {'user_id': '1'}),
+    ('HEAD', '/1/order-items/5', 'get_one', ['5'], {'user_id': '1'}),
+    ('DELETE', '/1/order-items/5', 'delete', ['5'], {'user_id': '1'}),
+    ('GET', '/order-items/5', 'get_one', ['5'], {}),
+))
+def test_rest_mounts_dispatch_recursively(verb, path, action, args, routing_args):
+    controller = WithMounts()
+    state = DispatchState(Request.blank(path, method=verb), controller,
+                          path_translator=True).resolve()
+    assert state.action == getattr(controller.order_items, action)
+    assert state.remainder == args
+    assert state.routing_args == routing_args
 
 
-@pytest.mark.parametrize('method', ('POST', 'PUT', 'PATCH'))
-@pytest.mark.parametrize(
-    'path, params',
-    (
-        ('/one/two/three', {}),
-        ('/', {'required': 'value', 'unexpected': 'value'}),
-        ('/', {'unexpected': 'value'}),
-    ),
-)
-@pytest.mark.parametrize(
-    'dispatcher',
-    (BodyMethodDefaultFallbackDispatcher, BodyMethodLookupFallbackDispatcher),
-)
-def test_body_method_route_mismatch_is_bad_request(method, path, params, dispatcher):
-    request = MockRequest(path, method=method, params=params)
-
-    with pytest.raises(HTTPBadRequest):
-        DispatchState(request, dispatcher()).resolve()
+def test_member_post_with_form_override_still_returns_405():
+    request = Request.blank('/1', method='POST', body=b'_method=DELETE',
+                            content_type='application/x-www-form-urlencoded')
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(request, Users()).resolve()
 
 
-@pytest.mark.parametrize('method', ('POST', 'PUT', 'PATCH'))
-@pytest.mark.parametrize(
-    'dispatcher, action',
-    (
-        (AbsentBodyMethodDefaultFallbackDispatcher, '_default'),
-        (AbsentBodyMethodLookupFallbackDispatcher, 'index'),
-    ),
-)
-def test_absent_body_method_uses_fallback(method, dispatcher, action):
-    state = DispatchState(MockRequest('/', method=method), dispatcher()).resolve()
-
-    assert state.action.__name__ == action
+def test_method_override_dropped_before_child_dispatch():
+    state = DispatchState(Request.blank('/1/order-items/5?_method=DELETE'), WithMounts(),
+                          path_translator=True).resolve()
+    assert state.action.__name__ == 'get_one'
+    assert state.http_method == 'get'
+    assert '_method' not in state.params
 
 
-@pytest.mark.parametrize('method', ('GET', 'DELETE', 'CUSTOM'))
-def test_non_body_method_missing_required_argument_is_not_found(method):
-    request = MockRequest('/', method=method)
-
-    with pytest.raises(HTTPNotFound):
-        DispatchState(request, BodyMethodDispatcher()).resolve()
+def test_reserved_method_guard_applies_in_nested_rest_controller():
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(Request.blank('/options/order-items/5/delete'), WithMounts(),
+                      path_translator=True).resolve()
 
 
-@pytest.mark.parametrize('method', ('POST', 'PUT', 'PATCH'))
-def test_body_method_direct_exposed_path_has_precedence(method):
-    state = DispatchState(MockRequest('/direct', method=method),
-                          BodyMethodDispatcher()).resolve()
+def test_plain_mount_owns_its_whole_path():
+    controller = WithMounts()
+    state = DispatchState(Request.blank('/plain/delete/order_items'), controller).resolve()
+    assert state.action == controller.plain.delete
+    assert state.remainder == ['order_items']
 
-    assert state.action.__name__ == 'direct'
+
+def test_bare_member_child_inherits_rest_dispatch():
+    class BareOrders:
+        def get_all(self):
+            pass
+
+    controller = Users()
+    controller.orders = BareOrders()
+    state = DispatchState(Request.blank('/1/orders'), controller).resolve()
+    assert state.action == controller.orders.get_all
+    assert state.routing_args == {'user_id': '1'}
     assert state.remainder == []
 
 
-@pytest.mark.parametrize('method', ('POST', 'PUT', 'PATCH'))
-def test_body_method_nested_controller_has_precedence(method):
-    state = DispatchState(MockRequest('/nested', method=method),
-                          BodyMethodDispatcher()).resolve()
+def test_data_attribute_can_be_a_member_id():
+    class WithCaption(Users):
+        caption = 'Users'
 
-    assert state.controller.__class__ is NestedBodyMethodDispatcher
-    assert state.action.__name__ == method.lower()
-
-
-@pytest.mark.parametrize(
-    'method, action',
-    (
-        ('PATCH', '_default'),
-        ('CUSTOM', 'post_custom'),
-    ),
-)
-def test_patch_skips_post_patch_but_custom_verbs_keep_post_fallback(method, action):
-    state = DispatchState(MockRequest('/', method=method),
-                          PostVerbFallbackDispatcher()).resolve()
-
-    assert state.action.__name__ == action
+    controller = WithCaption()
+    state = DispatchState(Request.blank('/caption', method='DELETE'), controller).resolve()
+    assert state.action == controller.delete
+    assert state.remainder == ['caption']
 
 
-class MockStoreDispatcher(RestDispatcher):
+@pytest.mark.parametrize('slug', ('new', 'plain'))
+def test_fixed_member_mount_takes_precedence_over_a_direct_route(slug):
+    controller = WithMounts()
+    state = DispatchState(Request.blank(f'/{slug}/order_items/5'), controller).resolve()
+    assert state.action == controller.order_items.get_one
+    assert state.routing_args == {'user_id': slug}
+    assert state.remainder == ['5']
 
-    def get_one(self, mock_id):
+
+class NoArgAction(WithMounts):
+    def new(self):
         pass
 
-    def post(self, mock_id):
-        pass
-
-    def put(self, mock_id):
-        pass
-
-    def patch(self, mock_id):
-        pass
-
-    def delete(self, mock_id):
-        pass
-
-    def post_delete(self, mock_id):
+    def _default(self, *args):
         pass
 
 
-class MockStoreRootDispatcher(RestDispatcher):
-    store = MockStoreDispatcher()
-
-    def post(self):
-        pass
-
-    def put(self):
-        pass
-
-    def patch(self):
-        pass
-
-    def delete(self):
-        pass
-
-    def post_delete(self):
-        pass
+@pytest.mark.parametrize('controller, action, args', (
+    (WithMounts, 'new', ['edit']), (NoArgAction, 'edit', ['new']),
+))
+def test_first_binding_named_action_wins(controller, action, args):
+    controller = controller()
+    state = DispatchState(Request.blank('/new/edit'), controller).resolve()
+    assert state.action == getattr(controller, action)
+    assert state.remainder == args
 
 
-class MockGetVerbHelperDispatcher(RestDispatcher):
-
-    def get_post(self):
-        pass
-
-    def post(self):
-        pass
-
-    def get_delete(self, mock_id):
-        pass
-
-    def delete(self, mock_id):
-        pass
+@pytest.mark.parametrize('verb, path, error', (
+    ('GET', '/new/edit/extra', HTTPNotFound),
+    ('POST', '/new/edit/extra', HTTPBadRequest),
+    ('POST', '/new/delete', HTTPMethodNotAllowed),
+))
+def test_nonbinding_named_actions_do_not_try_default(verb, path, error):
+    with pytest.raises(error):
+        DispatchState(Request.blank(path, method=verb), NoArgAction()).resolve()
 
 
-class MockVerbNamedSubDispatcher(RestDispatcher):
+@pytest.mark.parametrize('slug', ('new', 'options'))
+def test_variadic_mount_can_claim_a_nonbinding_action_position(slug):
+    class VarargParent(NoArgAction):
+        def get_one(self, *ids):
+            pass
 
-    def get_one(self, mock_id):
-        pass
-
-
-class MockVerbNamedSubRootDispatcher(RestDispatcher):
-    delete = MockVerbNamedSubDispatcher()
-
-
-class MockStoreWithGetPostHelper(RestDispatcher):
-
-    def get_post(self, mock_id):
-        pass
-
-    def post(self, mock_id):
-        pass
+    controller = VarargParent()
+    state = DispatchState(Request.blank(f'/{slug}/order_items/5'), controller).resolve()
+    assert state.action == controller.order_items.get_one
+    assert state.routing_args == {'order_items': [slug]}
+    assert state.remainder == ['5']
 
 
-class MockGetPostHelperRootDispatcher(RestDispatcher):
-    store = MockStoreWithGetPostHelper()
+@pytest.mark.parametrize('path, action, args', (
+    ('/new/plain', 'new', ['plain']), ('/1/approve/plain', 'approve', ['1', 'plain']),
+))
+def test_named_action_arguments_are_not_searched_for_mounts(path, action, args):
+    class VarargParent(WithMounts):
+        def get_one(self, *ids):
+            pass
+
+    controller = VarargParent()
+    state = DispatchState(Request.blank(path), controller).resolve()
+    assert state.action == getattr(controller, action)
+    assert state.remainder == args
 
 
-class TestGetStateChangingVerbs:
+def test_vararg_parent_mount_records_consumed_args():
+    class VarargParent(WithMounts):
+        def get_one(self, *ids):
+            pass
 
-    def setup_method(self, method):
-        self.dispatcher = MockStoreRootDispatcher()
+    controller = VarargParent()
+    state = DispatchState(Request.blank('/1/2/3/order-items/5'), controller,
+                          path_translator=True).resolve()
+    assert state.action == controller.order_items.get_one
+    assert state.remainder == ['5']
+    assert state.routing_args == {'order_items': ['1', '2', '3']}
 
-    @pytest.mark.parametrize('path', ('/delete', '/post', '/put', '/patch', '/post_delete'))
-    def test_get_direct_state_changing_verb_is_not_allowed(self, path):
-        req = MockRequest(path, method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPMethodNotAllowed):
-            state.resolve()
 
-    @pytest.mark.parametrize('path', (
-        '/store/1/delete', '/store/1/post_delete', '/store/1/put', '/store/1/patch', '/store/post',
-    ))
-    def test_get_nested_state_changing_verb_is_not_allowed(self, path):
-        req = MockRequest(path, method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPMethodNotAllowed):
-            state.resolve()
+def test_parent_mount_retains_get_signature_fallback():
+    class GetParent(RestDispatcher):
+        order_items = Orders()
 
-    @pytest.mark.parametrize('path', ('/delete/1', '/post/1'))
-    def test_get_state_changing_verb_as_first_segment_is_not_allowed(self, path):
-        req = MockRequest(path, method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPMethodNotAllowed):
-            state.resolve()
+        def get(self, account_id, user_id):
+            pass
 
-    @pytest.mark.parametrize('path', ('/delete', '/post', '/store/1/delete', '/store/post'))
-    def test_head_never_invokes_state_changing_verb(self, path):
-        # HEAD requests never enter the GET fallback; they must not reach
-        # a state-changing verb through the URL path either
-        req = MockRequest(path, method='HEAD')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state.resolve()
+    controller = GetParent()
+    state = DispatchState(Request.blank('/42/1/order_items/5'), controller).resolve()
+    assert state.action == controller.order_items.get_one
+    assert state.routing_args == {'account_id': '42', 'user_id': '1'}
+    assert state.remainder == ['5']
 
-    def test_get_delete_helper_still_dispatches(self):
-        # get_delete keeps working via GET even when delete() exists too
-        req = MockRequest('/123/delete', method='get')
-        state = DispatchState(req, MockGetVerbHelperDispatcher()).resolve()
-        assert state.action.__name__ == 'get_delete'
-        assert state.remainder == ['123']
 
-    def test_get_verb_helper_still_dispatches(self):
-        # a get_<verb> helper stays reachable via GET for reserved verb names
-        req = MockRequest('/post', method='get')
-        state = DispatchState(req, MockGetVerbHelperDispatcher()).resolve()
-        assert state.action.__name__ == 'get_post'
+@pytest.mark.parametrize('path, routing_args', (('/delete/5', {}), ('/1/delete/5', {'user_id': '1'})))
+def test_a_real_verb_named_child_mount_is_traversable(path, routing_args):
+    class WithVerbMount(Users):
+        delete = Orders()
 
-    def test_get_verb_named_sub_controller_is_traversable(self):
-        # a sub-controller named after a reserved verb is a plain attribute
-        # holding a dispatcher object, not a bound method, so GET must still
-        # traverse into it instead of raising HTTPMethodNotAllowed
-        dispatcher = MockVerbNamedSubRootDispatcher()
-        req = MockRequest('/delete/1', method='get')
-        state = DispatchState(req, dispatcher).resolve()
-        assert state.controller is dispatcher.delete
-        assert state.action == dispatcher.delete.get_one
-        assert state.remainder == ['1']
+    controller = WithVerbMount()
+    state = DispatchState(Request.blank(path), controller).resolve()
+    assert state.action == controller.delete.get_one
+    assert state.remainder == ['5']
+    assert state.routing_args == routing_args
 
-    def test_get_nested_get_verb_helper_still_dispatches(self):
-        # a nested get_<verb> helper stays reachable via GET even when the
-        # state-changing verb method exists too
-        dispatcher = MockGetPostHelperRootDispatcher()
-        req = MockRequest('/store/1/post', method='get')
-        state = DispatchState(req, dispatcher).resolve()
-        assert state.controller is dispatcher.store
-        assert state.action == dispatcher.store.get_post
-        assert state.remainder == ['1']
+
+def test_handler_selection_respects_exposure():
+    class Restricted(Users, Basic):
+        def _is_exposed(self, controller, name):
+            return name not in {'get_all', 'get_one', 'head', 'approve'} and super()._is_exposed(controller, name)
+
+        def head(self, *args):
+            pass
+
+    controller = Restricted()
+    state = DispatchState(Request.blank('/1', method='HEAD'), controller).resolve()
+    assert state.action == controller.get
+    with pytest.raises(HTTPNotFound):
+        DispatchState(Request.blank('/1/approve'), controller).resolve()
+
+
+@pytest.mark.parametrize('verb, path, body, key, values, action', (
+    ('GET', '/1?_method=POST', None, None, [], 'get_one'),
+    ('POST', '/?_method=DELETE&_method=PUT&tag=a&tag=b', None, 'tag', ['a', 'b'], 'post'),
+    ('POST', '/?_method=PATCH', b'item=1&item=2&_method=DELETE', 'item', ['1', '2'], 'post'),
+))
+def test_method_override_is_removed_without_losing_multivalues(verb, path, body, key, values, action):
+    options = {'body': body, 'content_type': 'application/x-www-form-urlencoded'} if body else {}
+    controller = Users()
+    state = DispatchState(Request.blank(path, method=verb, **options), controller).resolve()
+    assert state.action == getattr(controller, action)
+    assert state.http_method == verb.lower()
+    assert '_method' not in state.params
+    if key:
+        assert state.params.getall(key) == values
+    else:
+        assert not state.params
+
+
+class SecurityError(Exception):
+    pass
+
+
+class Secured(Users):
+    def _check_security(self):
+        raise SecurityError
+
+
+class NestedSecurity(RestDispatcher):
+    secured = Secured()
+
+
+@pytest.mark.parametrize('target, path', ((Secured, '/via-lookup/1'), (NestedSecurity, '/via-lookup/secured/1')))
+def test_lookup_still_checks_rest_controller_security(target, path):
+    class Root(ObjectDispatcher):
+        def _lookup(self, *args):
+            return target(), args[1:]
+
+    with pytest.raises(SecurityError):
+        DispatchState(Request.blank(path), Root()).resolve()
+
+
+def test_rest_controller_is_checked_once_per_entry():
+    visits = []
+
+    class SecuredUsers(WithMounts):
+        def _check_security(self):
+            visits.append(self)
+
+    controller = SecuredUsers()
+    state = DispatchState(Request.blank('/1/order_items/5'), controller).resolve()
+    assert state.action == controller.order_items.get_one
+    assert visits == [controller]
