@@ -273,18 +273,32 @@ def test_body_verbs_accept_required_path_and_keyword_arguments(verb, path, args)
     assert state.params['required'] == 'yes'
 
 
-def test_named_action_receives_positional_only_path_argument():
-    class Display(RestDispatcher):
-        def display(self, user_id, /):
-            return user_id
+class MixedSignatureAction(RestDispatcher):
+    def display(self, user_id, /, reason):
+        return user_id, reason
 
-    controller = Display()
-    state = DispatchState(Request.blank('/display/42'), controller).resolve()
+
+def test_named_action_receives_positional_only_path_and_named_arguments():
+    controller = MixedSignatureAction()
+    state = DispatchState(Request.blank('/display/42?reason=verified'), controller).resolve()
     assert state.action == controller.display
     assert state.remainder == ['42']
-    assert state.action(*state.remainder, **state.params) == '42'
+    assert state.action(*state.remainder, **state.params) == ('42', 'verified')
+
+
+@pytest.mark.parametrize('path', ('/display/42', '/display?reason=verified'))
+def test_mixed_signature_action_rejects_missing_arguments(path):
     with pytest.raises(HTTPNotFound):
-        DispatchState(Request.blank('/display'), controller).resolve()
+        DispatchState(Request.blank(path), MixedSignatureAction()).resolve()
+
+
+def test_mixed_signature_action_preserves_lax_params():
+    controller = MixedSignatureAction()
+    controller._use_lax_params = True
+    state = DispatchState(Request.blank('/display/42?reason=verified&extra=yes'), controller).resolve()
+    assert state.action == controller.display
+    assert state.remainder == ['42']
+    assert dict(state.params) == {'reason': 'verified', 'extra': 'yes'}
 
 
 class KeywordOnlyAction(RestDispatcher):
@@ -404,6 +418,11 @@ class WithMounts(Users):
     plain = Plain()
 
 
+class VarargParent(WithMounts):
+    def get_one(self, *ids):
+        pass
+
+
 @pytest.mark.parametrize('verb, path, action, args, routing_args', (
     ('GET', '/raw.id/order-items/', 'get_all', [], {'user_id': 'raw.id'}),
     ('GET', '/options/order-items/', 'get_all', [], {'user_id': 'options'}),
@@ -442,11 +461,12 @@ def test_reserved_method_guard_applies_in_nested_rest_controller():
                       path_translator=True).resolve()
 
 
-def test_plain_mount_owns_its_whole_path():
-    controller = WithMounts()
+def test_variadic_parent_checks_direct_mount_before_later_mounts():
+    controller = VarargParent()
     state = DispatchState(Request.blank('/plain/delete/order_items'), controller).resolve()
     assert state.action == controller.plain.delete
     assert state.remainder == ['order_items']
+    assert state.routing_args == {}
 
 
 def test_bare_member_child_inherits_rest_dispatch():
@@ -490,7 +510,8 @@ class NoArgAction(WithMounts):
 
 
 @pytest.mark.parametrize('controller, action, args', (
-    (WithMounts, 'new', ['edit']), (NoArgAction, 'edit', ['new']),
+    (WithMounts, 'new', ['edit']), (VarargParent, 'new', ['edit']),
+    (NoArgAction, 'edit', ['new']),
 ))
 def test_first_binding_named_action_wins(controller, action, args):
     controller = controller()
@@ -509,38 +530,16 @@ def test_nonbinding_named_actions_do_not_try_default(verb, path, error):
         DispatchState(Request.blank(path, method=verb), NoArgAction()).resolve()
 
 
-@pytest.mark.parametrize('slug', ('new', 'options'))
-def test_variadic_mount_can_claim_a_nonbinding_action_position(slug):
-    class VarargParent(NoArgAction):
-        def get_one(self, *ids):
-            pass
-
+@pytest.mark.parametrize('parent_ids', (['new'], ['1', 'approve'], ['options']))
+def test_variadic_mount_takes_precedence_over_a_named_action(parent_ids):
     controller = VarargParent()
-    state = DispatchState(Request.blank(f'/{slug}/order_items/5'), controller).resolve()
+    state = DispatchState(Request.blank(f'/{"/".join(parent_ids)}/order_items/5'), controller).resolve()
     assert state.action == controller.order_items.get_one
-    assert state.routing_args == {'order_items': [slug]}
+    assert state.routing_args == {'order_items': parent_ids}
     assert state.remainder == ['5']
 
 
-@pytest.mark.parametrize('path, action, args', (
-    ('/new/plain', 'new', ['plain']), ('/1/approve/plain', 'approve', ['1', 'plain']),
-))
-def test_named_action_arguments_are_not_searched_for_mounts(path, action, args):
-    class VarargParent(WithMounts):
-        def get_one(self, *ids):
-            pass
-
-    controller = VarargParent()
-    state = DispatchState(Request.blank(path), controller).resolve()
-    assert state.action == getattr(controller, action)
-    assert state.remainder == args
-
-
 def test_vararg_parent_mount_records_consumed_args():
-    class VarargParent(WithMounts):
-        def get_one(self, *ids):
-            pass
-
     controller = VarargParent()
     state = DispatchState(Request.blank('/1/2/3/order-items/5'), controller,
                           path_translator=True).resolve()

@@ -70,7 +70,7 @@ class RestDispatcher(ObjectDispatcher):
         raise HTTPNotFound
 
     def _dispatch_path(self, state, remainder):
-        dispatched = self._check_for_sub_controllers(state, remainder, variadic=False)
+        dispatched = self._check_for_sub_controllers(state, remainder)
         if dispatched is not None:
             return dispatched
 
@@ -92,18 +92,12 @@ class RestDispatcher(ObjectDispatcher):
                     return state
                 mismatched = True
 
-        # Scan for variadic mounts only once no named action has claimed its arguments.
-        dispatched = self._check_for_sub_controllers(state, remainder, variadic=True)
-        if dispatched is not None:
-            return dispatched
         if reserved:
             raise HTTPMethodNotAllowed
         if mismatched:
             raise _ARGUMENT_ERRORS.get(state.http_method, HTTPNotFound)
 
-    def _check_for_sub_controllers(self, state, remainder, *, variadic):
-        if len(remainder) < 2:
-            return
+    def _check_for_sub_controllers(self, state, remainder):
         controller = state.controller
         for name in ('get_one', 'get'):
             parent_get = getattr(controller, name, None)
@@ -113,11 +107,9 @@ class RestDispatcher(ObjectDispatcher):
             return
 
         fixed_args, var_args, _, _ = get_argspec(parent_get)
-        if bool(var_args) != variadic:
-            return
-        offsets = range(1, len(remainder)) if var_args else (len(fixed_args),)
+        offsets = range(len(remainder)) if var_args else (len(fixed_args),)
         for offset in offsets:
-            if not 0 < offset < len(remainder):
+            if offset >= len(remainder):
                 continue
             mount = state.translate_path_piece(remainder[offset])
             if self._is_controller(controller, mount):
@@ -131,17 +123,27 @@ class RestDispatcher(ObjectDispatcher):
 
     def _action_matches_args(self, state, action, remainder):
         params = state.params
-        parameters = signature(action).parameters.values()
-        # Validate slots the shared matcher omits without changing the action's arguments.
-        positional_only = [p for p in parameters if p.kind == Parameter.POSITIONAL_ONLY]
-        if len(remainder) < sum(p.default is Parameter.empty for p in positional_only):
-            return False
+        action_signature = signature(action)
+        parameters = action_signature.parameters.values()
+        if any(p.kind == Parameter.POSITIONAL_ONLY for p in parameters):
+            # The shared argspec drops positional-only slots before removing the receiver.
+            if self._use_lax_params and not any(p.kind == Parameter.VAR_KEYWORD for p in parameters):
+                params = {
+                    p.name: params[p.name] for p in parameters
+                    if p.kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY) and p.name in params
+                }
+            try:
+                action_signature.bind(*remainder, **dict(params))
+            except TypeError:
+                return False
+            return True
+
         keyword_only = {p.name: p.default for p in parameters if p.kind == Parameter.KEYWORD_ONLY}
         if any(default is Parameter.empty and name not in params for name, default in keyword_only.items()):
             return False
         if keyword_only:
             params = MultiDict((k, v) for k, v in params.items() if k not in keyword_only)
-        return method_matches_args(action, params, remainder[len(positional_only):], self._use_lax_params)
+        return method_matches_args(action, params, remainder, self._use_lax_params)
 
     def _is_controller(self, controller, name):
         """Override to define how an object is determined to be a controller."""
