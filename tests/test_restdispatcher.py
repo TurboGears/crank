@@ -366,16 +366,18 @@ class WithDefault(WithLookup):
         pass
 
 
-@pytest.mark.parametrize('controller, action, path, verb, args', (
-    (WithDefault, '_default', '/', 'POST', []),
-    (WithLookup, 'index', '/', 'POST', []),
-    (WithDefault, '_default', '/one/two/three', 'POST', ['one', 'two', 'three']),
-    (WithDefault, '_default', '/', 'CUSTOM', []),
-    (WithLookup, 'view', '/unknown/view/delete', 'HEAD', ['delete']),
+@pytest.mark.parametrize('controller, target, action, path, verb, args', (
+    (WithDefault, WithDefault, '_default', '/', 'POST', []),
+    (WithLookup, Plain, 'index', '/', 'POST', []),
+    (WithDefault, WithDefault, '_default', '/one/two/three', 'POST', ['one', 'two', 'three']),
+    (WithDefault, WithDefault, '_default', '/', 'CUSTOM', []),
+    (WithLookup, Plain, 'view', '/unknown/view/delete', 'GET', ['delete']),
+    (WithLookup, Plain, 'view', '/unknown/view/delete', 'HEAD', ['delete']),
 ))
-def test_unmatched_routes_and_absent_collection_post_use_fallback(controller, action, path, verb, args):
+def test_unmatched_routes_and_absent_collection_post_use_fallback(controller, target, action, path, verb, args):
     state = DispatchState(Request.blank(path, method=verb), controller()).resolve()
-    assert state.action.__name__ == action
+    assert type(state.controller) is target
+    assert state.action == getattr(state.controller, action)
     assert tuple(state.remainder) == tuple(args)
 
 
@@ -406,6 +408,9 @@ class Orders(RestDispatcher):
     def get_all(self):
         pass
 
+    def post(self):
+        pass
+
     def get_one(self, order_id):
         pass
 
@@ -430,6 +435,8 @@ class VarargParent(WithMounts):
     ('HEAD', '/1/order-items/5', 'get_one', ['5'], {'user_id': '1'}),
     ('DELETE', '/1/order-items/5', 'delete', ['5'], {'user_id': '1'}),
     ('GET', '/order-items/5', 'get_one', ['5'], {}),
+    ('POST', '/order-items', 'post', [], {}),
+    ('POST', '/1/order-items', 'post', [], {'user_id': '1'}),
 ))
 def test_rest_mounts_dispatch_recursively(verb, path, action, args, routing_args):
     controller = WithMounts()
