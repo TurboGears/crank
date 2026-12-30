@@ -19,6 +19,16 @@ All licenses allow for non-commercial and commercial use.
 ChangeLog
 --------------
 
+0.10.0
+~~~~~~
+
+- Breaking: REST resource handlers are selected by HTTP verb and by collection
+  or member path. Member POST and collection PUT, PATCH, and DELETE return 405.
+- Verb-named methods are no longer reachable by path. Implicit ``get_<name>``
+  and ``post_<verb>`` handler selection and the ``get_delete`` and
+  ``post_delete`` aliases are removed. Exposed custom actions still route by name.
+- HEAD follows GET unless the resource exposes a ``head`` handler.
+
 0.9.0
 ~~~~~
 
