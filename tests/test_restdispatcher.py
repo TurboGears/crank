@@ -754,29 +754,31 @@ def test_absent_member_handler_uses_lookup(method):
     assert state.remainder == []
 
 
-@pytest.mark.parametrize('path, error', (
-    ('/catalog', None), ('/1', HTTPMethodNotAllowed), ('/missing_route', HTTPNotFound),
+@pytest.mark.parametrize('method', ('PATCH', 'DELETE'))
+@pytest.mark.parametrize('path, target, error', (
+    ('/1', None, HTTPMethodNotAllowed), ('/catalog/1', 'catalog', None),
+    ('/dynamic/catalog', 'target', None), ('/missing/route', None, HTTPNotFound),
 ))
-def test_absent_member_patch_requires_lookup(path, error):
-    class WithCatalog(AbsentBodyMethodDefaultFallbackDispatcher):
+def test_missing_patch_and_retired_delete_on_member_routes(method, path, target, error):
+    class WithCatalog(RestDispatcher):
+        catalog = BodyMethodDispatcher()
         target = BodyMethodDispatcher()
 
-        def _lookup(self, name):
-            if name == '1':
-                raise HTTPNotFound
-            if name == 'catalog':
-                return self.target, ['1']
-            return self.target, ['missing', 'route']
+        def post_delete(self, item):
+            pass
+
+        def _lookup(self, *args):
+            return self.target, ['missing', 'route'] if args[0] == 'missing' else ['1']
 
     controller = WithCatalog()
-    dispatch = DispatchState(MockRequest(path, method='PATCH'), controller)
+    dispatch = DispatchState(MockRequest(path, method=method), controller)
     if error is not None:
         with pytest.raises(error):
             dispatch.resolve()
     else:
         state = dispatch.resolve()
-        assert state.controller is controller.target
-        assert state.action == controller.target.patch
+        assert state.controller is getattr(controller, target)
+        assert state.action == getattr(state.controller, method.lower())
         assert state.remainder == ['1']
 
 

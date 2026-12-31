@@ -82,10 +82,12 @@ class RestDispatcher(ObjectDispatcher):
                 if remainder and verb == 'post':
                     raise HTTPMethodNotAllowed
                 action = self._find_first_exposed(controller, (verb,))
+                if action is None and verb == 'post':
+                    return self._dispatch_fallback(state, missing=HTTPMethodNotAllowed)
                 if action is None and (
-                    verb in ('post', 'patch') or (verb == 'delete' and self._is_exposed(controller, 'post_delete'))
+                    verb == 'patch' or (verb == 'delete' and self._is_exposed(controller, 'post_delete'))
                 ):
-                    return self._dispatch_fallback(state, allow_default=verb == 'post', missing=HTTPMethodNotAllowed)
+                    raise HTTPMethodNotAllowed
                 if action is None and verb != 'options' and not state._notfound_stack:
                     raise HTTPMethodNotAllowed
 
@@ -96,14 +98,12 @@ class RestDispatcher(ObjectDispatcher):
         state.set_action(action, remainder)
         return state
 
-    def _dispatch_fallback(self, state, *, allow_default=True, missing=HTTPNotFound):
+    def _dispatch_fallback(self, state, *, missing=HTTPNotFound):
         while state._notfound_stack:
             kind, callback, args, _ = state._notfound_stack.pop()
             if kind == 'default':
-                if allow_default:
-                    state.set_action(callback, args)
-                    return state
-                continue
+                state.set_action(callback, args)
+                return state
             # Skip inapplicable lookups without catching errors from the callback itself.
             try:
                 signature(callback).bind(*args)
@@ -111,11 +111,9 @@ class RestDispatcher(ObjectDispatcher):
                 continue
             try:
                 child, remainder = callback(*args)
-            except HTTPNotFound as exc:
+            except HTTPNotFound:
                 if missing is HTTPNotFound:
                     raise
-                if not allow_default:
-                    raise missing from exc
                 continue
             return self._dispatch_controller(child.__class__.__name__, child, state, remainder)
         raise missing
