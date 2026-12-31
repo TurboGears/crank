@@ -9,13 +9,8 @@ from crank.objectdispatcher import ObjectDispatcher
 from crank.util import get_argspec, method_matches_args
 
 
-# Keep the registered HTTP method spellings, including hyphens.
-_HTTP_METHODS = frozenset('''
-    acl baseline-control bind checkin checkout connect copy delete get head label
-    link lock merge mkactivity mkcalendar mkcol mkredirectref mkworkspace move
-    options orderpatch patch post pri propfind proppatch put query rebind report
-    search trace unbind uncheckout unlink unlock update updateredirectref version-control
-'''.split())
+# Reserve only the methods REST dispatch implements so other names can be custom actions.
+_REST_METHODS = frozenset(('get', 'head', 'options', 'post', 'put', 'patch', 'delete'))
 
 
 class RestDispatcher(ObjectDispatcher):
@@ -162,7 +157,7 @@ class RestDispatcher(ObjectDispatcher):
 
 
 def _is_http_method_handler(controller, name, exposed):
-    return name.lower() in _HTTP_METHODS and (exposed or isroutine(getattr(controller, name, None)))
+    return name.lower() in _REST_METHODS and (exposed or isroutine(getattr(controller, name, None)))
 
 
 def _needs_native_binding(action):

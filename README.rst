@@ -25,8 +25,9 @@ ChangeLog
 - Breaking: REST resource handlers are selected by HTTP method and URL shape.
   POST creates at the collection URL; PUT, PATCH, and DELETE target a member.
   HEAD follows GET unless the controller defines an exposed ``head`` handler.
-- REST handlers named exactly after HTTP methods return 405 when addressed
-  as URL actions. Implicit verb-prefixed routing and the ``post_delete`` and
+- Only handlers named exactly after supported REST methods (GET, HEAD, OPTIONS,
+  POST, PUT, PATCH, and DELETE) are reserved and return 405 when addressed as URL
+  actions. Implicit verb-prefixed routing and the ``post_delete`` and
   ``get_delete`` fallbacks are gone. Explicitly exposed verb-prefixed names
   still work as custom routes, subject to the application's allowed-method rules.
 - This breaks REST routes used by the deprecated tgext.crud and tgext.admin

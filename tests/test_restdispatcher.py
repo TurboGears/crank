@@ -770,7 +770,7 @@ def test_absent_options_without_fallback_is_not_found():
         DispatchState(MockRequest('/', method='OPTIONS'), RestDispatcher()).resolve()
 
 
-@pytest.mark.parametrize('path', ('/one/two', '/one/search', '/one/post_delete'))
+@pytest.mark.parametrize('path', ('/one/two', '/one/post_delete'))
 def test_unmatched_path_uses_default_instead_of_index(path):
     class WithIndex(AbsentBodyMethodDefaultFallbackDispatcher):
         def index(self, *args):
@@ -811,13 +811,7 @@ class UserDispatcher(BodyMethodDispatcher):
     def options(self):
         pass
 
-    def trace(self):
-        pass
-
     def propfind(self):
-        pass
-
-    def version_control(self):
         pass
 
     def new(self):
@@ -851,7 +845,7 @@ class UserDispatcher(BodyMethodDispatcher):
     ('GET', '/new/edit', 'edit', ['new'], {}),
     ('GET', '/post/edit', 'edit', ['post'], {}),
     ('GET', '/post_delete/edit', 'edit', ['post_delete'], {}),
-    ('GET', '/version-control', 'version_control', [], {}),
+    ('GET', '/propfind', 'propfind', [], {}),
     ('GET', '/named_action/edit', 'named_action', ['edit'], {}),
     ('GET', '/1/approve', 'approve', ['1'], {}),
     ('GET', '/1/compare/extra', 'compare', ['1', 'extra'], {}),
@@ -906,9 +900,9 @@ def test_custom_actions_respect_controller_exposure(prefix, args):
 @pytest.mark.parametrize('verb_name', ('GET', 'HEAD'))
 def test_verb_word_without_a_method_is_a_member_id(verb_name):
     controller = UserDispatcher()
-    state = DispatchState(MockRequest('/search', method=verb_name), controller).resolve()
+    state = DispatchState(MockRequest('/head', method=verb_name), controller).resolve()
     assert state.action == controller.get_one
-    assert state.remainder == ['search']
+    assert state.remainder == ['head']
 
 
 def test_member_mount_takes_precedence_over_direct_action():
@@ -1073,14 +1067,14 @@ def test_user_route_errors(method, path, error):
 
 @pytest.mark.parametrize('method, path', (
     ('GET', '/get'), ('GET', '/delete'), ('GET', '/delete/1'),
-    ('GET', '/options'), ('GET', '/post'), ('GET', '/trace'), ('GET', '/propfind'),
-    ('GET', '/1/delete'), ('GET', '/1/post'), ('GET', '/1/put'), ('GET', '/1/propfind'),
+    ('GET', '/options'), ('GET', '/post'),
+    ('GET', '/1/delete'), ('GET', '/1/post'), ('GET', '/1/put'),
     ('GET', '/new/delete'), ('POST', '/new/delete'),
     ('GET', '/1/orders/5/delete'), ('POST', '/delete'), ('PUT', '/post'),
     ('PATCH', '/1/delete'), ('DELETE', '/1/put'), ('HEAD', '/1/delete'),
     ('OPTIONS', '/options'),
 ))
-def test_exact_http_verb_handlers_are_not_actions(method, path):
+def test_supported_rest_method_handlers_are_not_actions(method, path):
     with pytest.raises(HTTPMethodNotAllowed):
         DispatchState(MockRequest(path, method=method), UserDispatcher()).resolve()
 
