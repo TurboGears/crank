@@ -48,9 +48,11 @@ class RestDispatcher(ObjectDispatcher):
         Return None only for an unclaimed path.
         """
         controller = state.controller
-        mounted = self._check_for_sub_controllers(state, remainder)
-        if mounted is not None:
-            return mounted
+        # A single segment can only be a direct child mount, checked below.
+        if len(remainder) > 1:
+            mounted = self._check_for_sub_controllers(state, remainder)
+            if mounted is not None:
+                return mounted
         name = state.translate_path_piece(remainder[0])
         exposed = self._is_exposed(controller, name)
         if not exposed and self._is_controller(controller, name):
