@@ -706,6 +706,13 @@ def test_default_cannot_supply_a_forbidden_resource_route(method, path):
         DispatchState(MockRequest(path, method=method), controller).resolve()
 
 
+def test_absent_member_delete_without_legacy_alias_uses_default():
+    controller = AbsentBodyMethodDefaultFallbackDispatcher()
+    state = DispatchState(MockRequest('/quarterly-report', method='DELETE'), controller).resolve()
+    assert state.action == controller._default
+    assert state.remainder == ['quarterly-report']
+
+
 @pytest.mark.parametrize('method', ('PUT', 'DELETE', 'OPTIONS'))
 def test_absent_member_handler_uses_lookup(method):
     class WithCatalog(RestDispatcher):

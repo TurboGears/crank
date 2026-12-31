@@ -82,7 +82,9 @@ class RestDispatcher(ObjectDispatcher):
                 if remainder and verb == 'post':
                     return self._dispatch_write_fallback(state)
                 action = self._find_first_exposed(controller, (verb,))
-                if action is None and verb in ('post', 'patch', 'delete'):
+                if action is None and (
+                    verb in ('post', 'patch') or (verb == 'delete' and self._is_exposed(controller, 'post_delete'))
+                ):
                     return self._dispatch_write_fallback(state, allow_default=verb == 'post')
                 if action is None and verb != 'options' and not state._notfound_stack:
                     raise HTTPMethodNotAllowed
