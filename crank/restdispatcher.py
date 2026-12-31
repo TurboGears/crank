@@ -40,11 +40,11 @@ class RestDispatcher(ObjectDispatcher):
     def _dispatch_named_route(self, state, remainder):
         """Resolve mounts before actions, since a parent ID can look like an action.
 
-        Try a binding direct action before a member action. Verb handlers cannot
-        be invoked by path: reject one in the member action slot, but allow a
-        reserved first segment as a member ID (e.g. ``/post/edit``). Reject that
-        first segment only if no member action takes precedence. Once no member
-        action can take over, raise on a direct action's argument mismatch.
+        Try a binding direct action before a member action. Supported HTTP method
+        names are reserved in action slots even without a handler. A reserved
+        first segment can still be a member ID (e.g. ``/post/edit``), so reject it
+        only if no member action takes precedence. Once no member action can take
+        over, raise on a direct action's argument mismatch.
         Return None only for an unclaimed path.
         """
         controller = state.controller
@@ -57,22 +57,21 @@ class RestDispatcher(ObjectDispatcher):
         exposed = self._is_exposed(controller, name)
         if not exposed and self._is_controller(controller, name):
             return self._dispatch_controller(name, getattr(controller, name), state, remainder[1:])
-        direct_is_verb = _is_http_method_handler(controller, name, exposed)
-        if exposed and not direct_is_verb:
+        direct_is_reserved = name.lower() in _REST_METHODS
+        if exposed and not direct_is_reserved:
             direct_action = getattr(controller, name)
             if self._matches_action_args(direct_action, state.params, remainder[1:]):
                 state.set_action(direct_action, remainder[1:])
                 return state
         if len(remainder) > 1:
             name = state.translate_path_piece(remainder[1])
-            member_exposed = self._is_exposed(controller, name)
-            if _is_http_method_handler(controller, name, member_exposed):
+            if name.lower() in _REST_METHODS:
                 raise HTTPMethodNotAllowed
-            if member_exposed:
+            if self._is_exposed(controller, name):
                 action = getattr(controller, name)
                 if action is not None:
                     return self._validate_and_set_action(state, action, remainder[:1] + remainder[2:])
-        if direct_is_verb:
+        if direct_is_reserved:
             raise HTTPMethodNotAllowed
         if exposed:
             _raise_argument_mismatch(state.http_method)
@@ -205,10 +204,6 @@ def _raise_argument_mismatch(http_method):
     if http_method in ('post', 'put', 'patch'):
         raise HTTPBadRequest
     raise HTTPNotFound
-
-
-def _is_http_method_handler(controller, name, exposed):
-    return name.lower() in _REST_METHODS and (exposed or isroutine(getattr(controller, name, None)))
 
 
 def _needs_native_binding(action):

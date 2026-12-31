@@ -764,9 +764,11 @@ class UserDispatcher(BodyMethodDispatcher):
     ('GET', '/1/edit', 'edit', ['1'], {}),
     ('GET', '/new/edit', 'edit', ['new'], {}),
     ('GET', '/post/edit', 'edit', ['post'], {}),
+    ('GET', '/head/edit', 'edit', ['head'], {}),
     ('GET', '/post_delete/edit', 'edit', ['post_delete'], {}),
     ('GET', '/propfind', 'propfind', [], {}),
     ('GET', '/named_action/edit', 'named_action', ['edit'], {}),
+    ('GET', '/named_action/head', 'named_action', ['head'], {}),
     ('GET', '/1/approve', 'approve', ['1'], {}),
     ('GET', '/1/compare/extra', 'compare', ['1', 'extra'], {}),
     ('POST', '/1/edit', 'edit', ['1'], {}),
@@ -817,12 +819,13 @@ def test_custom_actions_respect_controller_exposure(prefix, args):
         DispatchState(MockRequest(f'{prefix}/hidden'), controller).resolve()
 
 
-@pytest.mark.parametrize('verb_name', ('GET', 'HEAD'))
-def test_verb_word_without_a_method_is_a_member_id(verb_name):
-    controller = UserDispatcher()
-    state = DispatchState(MockRequest('/head', method=verb_name), controller).resolve()
-    assert state.action == controller.get_one
-    assert state.remainder == ['head']
+@pytest.mark.parametrize('dispatcher', (
+    MockDispatcher, AbsentBodyMethodDefaultFallbackDispatcher, AbsentBodyMethodLookupFallbackDispatcher,
+))
+@pytest.mark.parametrize('path', ('/options', '/1/options', '/OPTIONS', '/1/OPTIONS'))
+def test_supported_rest_method_names_are_reserved_without_handlers(dispatcher, path):
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(MockRequest(path), dispatcher()).resolve()
 
 
 def test_member_mount_takes_precedence_over_direct_action():
@@ -1012,11 +1015,10 @@ def test_delete_aliases_are_not_implicit_routes():
     controller = MockDispatcher()
     with pytest.raises(HTTPMethodNotAllowed):
         DispatchState(MockRequest('/1', method='DELETE'), controller).resolve()
-    with pytest.raises(HTTPNotFound):
+    with pytest.raises(HTTPMethodNotAllowed):
         DispatchState(MockRequest('/1/delete'), controller).resolve()
-    state = DispatchState(MockRequest('/delete'), controller).resolve()
-    assert state.action == controller.get_one
-    assert state.remainder == ['delete']
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(MockRequest('/delete'), controller).resolve()
 
 
 def test_member_delete_prefers_delete_over_post_delete():
@@ -1085,9 +1087,13 @@ def test_index_is_a_fallback_only_for_collection_get(method):
         DispatchState(MockRequest('/unknown', method=method), controller).resolve()
 
 
-@pytest.mark.parametrize('name', ('delete', 'post_delete'))
+@pytest.mark.parametrize('name, suffix, action, args', (
+    ('delete', '/1', 'get_one', ['1']),
+    ('post_delete', '/1', 'get_one', ['1']),
+    ('options', '', 'get_all', []),
+))
 @pytest.mark.parametrize('prefix', ('', '/5'))
-def test_a_verb_like_rest_mount_is_traversable(name, prefix):
+def test_a_verb_like_rest_mount_is_traversable(name, suffix, action, args, prefix):
     class Parent(RestDispatcher):
         def get_one(self, user_id):
             pass
@@ -1095,9 +1101,10 @@ def test_a_verb_like_rest_mount_is_traversable(name, prefix):
     controller = Parent()
     child = OrdersDispatcher()
     setattr(controller, name, child)
-    state = DispatchState(MockRequest(f'{prefix}/{name}/1'), controller).resolve()
-    assert state.action == child.get_one
-    assert state.remainder == ['1']
+    state = DispatchState(MockRequest(f'{prefix}/{name}{suffix}'), controller).resolve()
+    assert state.controller is child
+    assert state.action == getattr(child, action)
+    assert state.remainder == args
     assert state.routing_args == ({'user_id': '5'} if prefix else {})
 
 
