@@ -25,10 +25,10 @@ class MockDispatcher(RestDispatcher):
     def put(self):
         pass
 
-    def post_delete(self):
+    def post_delete(self, *args):
         pass
 
-    def get_delete(self):
+    def get_delete(self, *args):
         pass
 
     def get_one(self, mock_id):
@@ -356,6 +356,10 @@ class TestCustomMethodDispatcher:
     def test_implicit_post_custom_handler_is_not_selected(self):
         with pytest.raises(HTTPNotFound):
             DispatchState(MockRequest('/', method='custom'), self.dispatcher).resolve()
+        with pytest.raises(HTTPMethodNotAllowed):
+            DispatchState(MockRequest('/custom', method='POST'), self.dispatcher).resolve()
+        state = DispatchState(MockRequest('/post_custom', method='POST'), self.dispatcher).resolve()
+        assert state.action == self.dispatcher.post_custom
 
     def test_custom_method_override_ignored_on_post(self):
         req = MockRequest('/', params={'_method':'custom'}, method='post')
@@ -703,15 +707,22 @@ def test_default_cannot_supply_a_forbidden_resource_route(method, path):
         DispatchState(MockRequest(path, method=method), controller).resolve()
 
 
-def test_absent_member_delete_without_legacy_alias_uses_default():
-    controller = AbsentBodyMethodDefaultFallbackDispatcher()
+@pytest.mark.parametrize('has_post_delete', (False, True))
+def test_absent_member_delete_uses_default(has_post_delete):
+    class WithLegacyDelete(AbsentBodyMethodDefaultFallbackDispatcher):
+        def post_delete(self, item):
+            pass
+
+    controller = WithLegacyDelete() if has_post_delete else AbsentBodyMethodDefaultFallbackDispatcher()
     state = DispatchState(MockRequest('/quarterly-report', method='DELETE'), controller).resolve()
     assert state.action == controller._default
     assert state.remainder == ['quarterly-report']
 
 
-@pytest.mark.parametrize('method', ('PUT', 'DELETE', 'OPTIONS'))
-def test_absent_member_handler_uses_lookup(method):
+@pytest.mark.parametrize('method, has_post_delete', (
+    ('PUT', False), ('DELETE', False), ('DELETE', True), ('OPTIONS', False),
+))
+def test_absent_member_handler_uses_lookup(method, has_post_delete):
     class WithCatalog(RestDispatcher):
         target = BodyMethodLookupTarget()
 
@@ -719,7 +730,11 @@ def test_absent_member_handler_uses_lookup(method):
             assert name == 'catalog'
             return self.target, []
 
-    controller = WithCatalog()
+    class WithLegacyDelete(WithCatalog):
+        def post_delete(self, item):
+            pass
+
+    controller = WithLegacyDelete() if has_post_delete else WithCatalog()
     state = DispatchState(MockRequest('/catalog', method=method), controller).resolve()
     assert state.action == controller.target.index
     assert state.remainder == []
@@ -727,16 +742,13 @@ def test_absent_member_handler_uses_lookup(method):
 
 @pytest.mark.parametrize('method', ('PATCH', 'DELETE'))
 @pytest.mark.parametrize('path, target, error', (
-    ('/1', None, HTTPMethodNotAllowed), ('/catalog/1', 'catalog', None),
-    ('/dynamic/catalog', 'target', None), ('/missing/route', None, HTTPNotFound),
+    ('/catalog/1', 'catalog', None), ('/dynamic/catalog', 'target', None),
+    ('/missing/route', None, HTTPNotFound),
 ))
-def test_missing_patch_and_retired_delete_on_member_routes(method, path, target, error):
+def test_patch_and_delete_dispatch_to_mounted_or_lookup_resources(method, path, target, error):
     class WithCatalog(RestDispatcher):
         catalog = BodyMethodDispatcher()
         target = BodyMethodDispatcher()
-
-        def post_delete(self, item):
-            pass
 
         def _lookup(self, *args):
             return self.target, ['missing', 'route'] if args[0] == 'missing' else ['1']
@@ -758,15 +770,16 @@ def test_absent_options_without_fallback_is_not_found():
         DispatchState(MockRequest('/', method='OPTIONS'), RestDispatcher()).resolve()
 
 
-def test_unmatched_path_uses_default_instead_of_index():
+@pytest.mark.parametrize('path', ('/one/two', '/one/search', '/one/post_delete'))
+def test_unmatched_path_uses_default_instead_of_index(path):
     class WithIndex(AbsentBodyMethodDefaultFallbackDispatcher):
         def index(self, *args):
             pass
 
     controller = WithIndex()
-    state = DispatchState(MockRequest('/one/two'), controller).resolve()
+    state = DispatchState(MockRequest(path), controller).resolve()
     assert state.action == controller._default
-    assert state.remainder == ['one', 'two']
+    assert state.remainder == path[1:].split('/')
 
 
 class OrdersDispatcher(RestDispatcher):
@@ -804,6 +817,9 @@ class UserDispatcher(BodyMethodDispatcher):
     def propfind(self):
         pass
 
+    def version_control(self):
+        pass
+
     def new(self):
         pass
 
@@ -834,6 +850,8 @@ class UserDispatcher(BodyMethodDispatcher):
     ('GET', '/1/edit', 'edit', ['1'], {}),
     ('GET', '/new/edit', 'edit', ['new'], {}),
     ('GET', '/post/edit', 'edit', ['post'], {}),
+    ('GET', '/post_delete/edit', 'edit', ['post_delete'], {}),
+    ('GET', '/version-control', 'version_control', [], {}),
     ('GET', '/named_action/edit', 'named_action', ['edit'], {}),
     ('GET', '/1/approve', 'approve', ['1'], {}),
     ('GET', '/1/compare/extra', 'compare', ['1', 'extra'], {}),
@@ -1056,26 +1074,50 @@ def test_user_route_errors(method, path, error):
 @pytest.mark.parametrize('method, path', (
     ('GET', '/get'), ('GET', '/delete'), ('GET', '/delete/1'),
     ('GET', '/options'), ('GET', '/post'), ('GET', '/trace'), ('GET', '/propfind'),
-    ('GET', '/1/delete'), ('GET', '/1/post'), ('GET', '/1/put'),
+    ('GET', '/1/delete'), ('GET', '/1/post'), ('GET', '/1/put'), ('GET', '/1/propfind'),
     ('GET', '/new/delete'), ('POST', '/new/delete'),
-    ('GET', '/post_delete/edit'), ('GET', '/1/orders/5/delete'), ('POST', '/delete'), ('PUT', '/post'),
+    ('GET', '/1/orders/5/delete'), ('POST', '/delete'), ('PUT', '/post'),
     ('PATCH', '/1/delete'), ('DELETE', '/1/put'), ('HEAD', '/1/delete'),
     ('OPTIONS', '/options'),
 ))
-def test_reserved_route_names_are_not_actions(method, path):
+def test_exact_http_verb_handlers_are_not_actions(method, path):
     with pytest.raises(HTTPMethodNotAllowed):
         DispatchState(MockRequest(path, method=method), UserDispatcher()).resolve()
 
 
-@pytest.mark.parametrize('method, path', (
-    ('DELETE', '/1'), ('POST', '/post_delete'), ('GET', '/1/get_delete'), ('GET', '/1/delete'),
-))
-def test_legacy_delete_aliases_are_not_routes(method, path):
+@pytest.mark.parametrize('method, name', (('POST', 'post_delete'), ('GET', 'get_delete')))
+@pytest.mark.parametrize('args', ([], ['1']))
+def test_explicit_delete_like_actions_are_custom_routes(method, name, args):
+    controller = MockDispatcher()
+    path = '/' + '/'.join([*args, name])
+    state = DispatchState(MockRequest(path, method=method), controller).resolve()
+    assert state.action == getattr(controller, name)
+    assert state.remainder == args
+
+
+def test_delete_aliases_are_not_implicit_routes():
+    controller = MockDispatcher()
     with pytest.raises(HTTPMethodNotAllowed):
-        DispatchState(MockRequest(path, method=method), MockDispatcher()).resolve()
+        DispatchState(MockRequest('/1', method='DELETE'), controller).resolve()
+    with pytest.raises(HTTPNotFound):
+        DispatchState(MockRequest('/1/delete'), controller).resolve()
+    state = DispatchState(MockRequest('/delete'), controller).resolve()
+    assert state.action == controller.get_one
+    assert state.remainder == ['delete']
 
 
-def test_mounted_legacy_delete_cannot_use_ancestor_default():
+def test_member_delete_prefers_delete_over_post_delete():
+    class WithPostDelete(BodyMethodDispatcher):
+        def post_delete(self, item):
+            pass
+
+    controller = WithPostDelete()
+    state = DispatchState(MockRequest('/1', method='DELETE'), controller).resolve()
+    assert state.action == controller.delete
+    assert state.remainder == ['1']
+
+
+def test_absent_mounted_delete_uses_ancestor_default():
     class LegacyUser(RestDispatcher):
         def post_delete(self, user_id):
             pass
@@ -1086,8 +1128,10 @@ def test_mounted_legacy_delete_cannot_use_ancestor_default():
         def _default(self, *args):
             pass
 
-    with pytest.raises(HTTPMethodNotAllowed):
-        DispatchState(MockRequest('/user/1', method='DELETE'), Root()).resolve()
+    controller = Root()
+    state = DispatchState(MockRequest('/user/1', method='DELETE'), controller).resolve()
+    assert state.action == controller._default
+    assert state.remainder == ['user', '1']
 
 
 @pytest.mark.parametrize('path, args', (('/', []), ('/1', ['1'])))
@@ -1128,14 +1172,20 @@ def test_index_is_a_fallback_only_for_collection_get(method):
         DispatchState(MockRequest('/unknown', method=method), controller).resolve()
 
 
-def test_a_verb_named_rest_mount_is_traversable():
+@pytest.mark.parametrize('name', ('delete', 'post_delete'))
+@pytest.mark.parametrize('prefix', ('', '/5'))
+def test_a_verb_like_rest_mount_is_traversable(name, prefix):
     class Parent(RestDispatcher):
-        delete = OrdersDispatcher()
+        def get_one(self, user_id):
+            pass
 
     controller = Parent()
-    state = DispatchState(MockRequest('/delete/1'), controller).resolve()
-    assert state.action == controller.delete.get_one
+    child = OrdersDispatcher()
+    setattr(controller, name, child)
+    state = DispatchState(MockRequest(f'{prefix}/{name}/1'), controller).resolve()
+    assert state.action == child.get_one
     assert state.remainder == ['1']
+    assert state.routing_args == ({'user_id': '5'} if prefix else {})
 
 
 def test_a_verb_named_mount_keeps_its_own_dispatcher():

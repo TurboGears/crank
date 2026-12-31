@@ -9,13 +9,12 @@ from crank.objectdispatcher import ObjectDispatcher
 from crank.util import get_argspec, method_matches_args
 
 
-_RETIRED_ACTIONS = frozenset({'get_delete', 'post_delete'})
-_RESERVED_ACTIONS = _RETIRED_ACTIONS | frozenset('''
-    acl baseline_control bind checkin checkout connect copy delete get head label
-    link lock m_search merge mkactivity mkcalendar mkcol mkredirectref mkworkspace
-    move options orderpatch patch post pri propfind proppatch put query rebind
-    report search trace unbind uncheckout unlink unlock update updateredirectref
-    version_control
+# Keep the registered HTTP method spellings, including hyphens.
+_HTTP_METHODS = frozenset('''
+    acl baseline-control bind checkin checkout connect copy delete get head label
+    link lock merge mkactivity mkcalendar mkcol mkredirectref mkworkspace move
+    options orderpatch patch post pri propfind proppatch put query rebind report
+    search trace unbind uncheckout unlink unlock update updateredirectref version-control
 '''.split())
 
 
@@ -45,27 +44,23 @@ class RestDispatcher(ObjectDispatcher):
             exposed = self._is_exposed(controller, name)
             if not exposed and self._is_controller(controller, name):
                 return self._dispatch_controller(name, getattr(controller, name), state, remainder[1:])
-            normalized_name = name.lower().replace('-', '_')
-            if normalized_name in _RETIRED_ACTIONS:
-                raise HTTPMethodNotAllowed
-            reserved_direct = normalized_name in _RESERVED_ACTIONS and (
-                exposed or isroutine(getattr(controller, name, None))
-            )
-            if exposed and not reserved_direct:
+            direct_is_verb = _is_http_method_handler(controller, name, exposed)
+            if exposed and not direct_is_verb:
                 direct_action = getattr(controller, name)
                 if self._matches_action_args(direct_action, state.params, remainder[1:]):
                     state.set_action(direct_action, remainder[1:])
                     return state
             if len(remainder) > 1:
-                # A nonbinding direct action can instead be the member ID.
+                # A nonbinding direct action or verb name can instead be the member ID.
                 name = state.translate_path_piece(remainder[1])
-                if name.lower().replace('-', '_') in _RESERVED_ACTIONS:
+                member_exposed = self._is_exposed(controller, name)
+                if _is_http_method_handler(controller, name, member_exposed):
                     raise HTTPMethodNotAllowed
-                if self._is_exposed(controller, name):
+                if member_exposed:
                     action = getattr(controller, name)
                     remainder = remainder[:1] + remainder[2:]
             if action is None:
-                if reserved_direct:
+                if direct_is_verb:
                     raise HTTPMethodNotAllowed
                 if exposed:
                     raise mismatch
@@ -84,9 +79,7 @@ class RestDispatcher(ObjectDispatcher):
                 action = self._find_first_exposed(controller, (verb,))
                 if action is None and verb == 'post':
                     return self._dispatch_fallback(state, missing=HTTPMethodNotAllowed)
-                if action is None and (
-                    verb == 'patch' or (verb == 'delete' and self._is_exposed(controller, 'post_delete'))
-                ):
+                if action is None and verb == 'patch':
                     raise HTTPMethodNotAllowed
                 if action is None and verb != 'options' and not state._notfound_stack:
                     raise HTTPMethodNotAllowed
@@ -166,6 +159,10 @@ class RestDispatcher(ObjectDispatcher):
         method = getattr(controller, name, None)
         if method is not None:
             return not isroutine(method)
+
+
+def _is_http_method_handler(controller, name, exposed):
+    return name.lower() in _HTTP_METHODS and (exposed or isroutine(getattr(controller, name, None)))
 
 
 def _needs_native_binding(action):
