@@ -18,71 +18,107 @@ class RestDispatcher(ObjectDispatcher):
     _use_index_fallback = False
 
     def _dispatch(self, state, remainder=None):
+        """Enter the controller before resolving mounts, named actions, or resources.
+
+        Named routes take precedence over HTTP method routing. Default and lookup
+        routes are last resorts, not retries after a selected route fails.
+        Return the resolved state without calling the selected action.
+        """
         self._enter_controller(state, remainder)
         if not hasattr(state, 'http_method'):
             state.http_method = state.request.method.lower()
 
+        mismatch = HTTPBadRequest if state.http_method in ('post', 'put', 'patch') else HTTPNotFound
+        if remainder:
+            resolved = self._dispatch_named_route(state, remainder, mismatch)
+            if resolved is not None:
+                return resolved
+        action = self._select_resource_action(state, remainder)
+        if action is not None:
+            return self._validate_and_set_action(state, action, remainder, mismatch)
+        missing = HTTPMethodNotAllowed if not remainder and state.http_method == 'post' else HTTPNotFound
+        return self._dispatch_fallback(state, missing=missing)
+
+    def _dispatch_named_route(self, state, remainder, mismatch):
+        """Resolve mounts before actions, since a parent ID can look like an action.
+
+        Try a binding direct action before a member action. Verb handlers cannot
+        be invoked by path: reject one in the member action slot, but allow a
+        reserved first segment as a member ID (e.g. ``/post/edit``). Reject that
+        first segment only if no member action takes precedence. Return None
+        for an unclaimed path, not for an argument mismatch.
+        """
+        controller = state.controller
+        mounted = self._check_for_sub_controllers(state, remainder)
+        if mounted is not None:
+            return mounted
+        name = state.translate_path_piece(remainder[0])
+        exposed = self._is_exposed(controller, name)
+        if not exposed and self._is_controller(controller, name):
+            return self._dispatch_controller(name, getattr(controller, name), state, remainder[1:])
+        direct_is_verb = _is_http_method_handler(controller, name, exposed)
+        if exposed and not direct_is_verb:
+            direct_action = getattr(controller, name)
+            if self._matches_action_args(direct_action, state.params, remainder[1:]):
+                state.set_action(direct_action, remainder[1:])
+                return state
+        if len(remainder) > 1:
+            name = state.translate_path_piece(remainder[1])
+            member_exposed = self._is_exposed(controller, name)
+            if _is_http_method_handler(controller, name, member_exposed):
+                raise HTTPMethodNotAllowed
+            if member_exposed:
+                action = getattr(controller, name)
+                if action is not None:
+                    return self._validate_and_set_action(state, action, remainder[:1] + remainder[2:], mismatch)
+        if direct_is_verb:
+            raise HTTPMethodNotAllowed
+        if exposed:
+            raise mismatch
+        return None
+
+    def _select_resource_action(self, state, remainder):
+        """Select the first exposed handler for the HTTP method and path shape.
+
+        Return None when fallback may handle the request, including paths longer
+        than a member URL. A forbidden method or shape stops dispatch with 405.
+        """
+        if len(remainder) > 1:
+            return None
+
         controller = state.controller
         verb = state.http_method
-        mismatch = HTTPBadRequest if verb in ('post', 'put', 'patch') else HTTPNotFound
-        action = None
-        if remainder:
-            # A parent ID can have the same spelling as an exposed action.
-            mounted = self._check_for_sub_controllers(state, remainder)
-            if mounted is not None:
-                return mounted
-            name = state.translate_path_piece(remainder[0])
-            exposed = self._is_exposed(controller, name)
-            if not exposed and self._is_controller(controller, name):
-                return self._dispatch_controller(name, getattr(controller, name), state, remainder[1:])
-            direct_is_verb = _is_http_method_handler(controller, name, exposed)
-            if exposed and not direct_is_verb:
-                direct_action = getattr(controller, name)
-                if self._matches_action_args(direct_action, state.params, remainder[1:]):
-                    state.set_action(direct_action, remainder[1:])
-                    return state
-            if len(remainder) > 1:
-                # A nonbinding direct action or verb name can instead be the member ID.
-                name = state.translate_path_piece(remainder[1])
-                member_exposed = self._is_exposed(controller, name)
-                if _is_http_method_handler(controller, name, member_exposed):
-                    raise HTTPMethodNotAllowed
-                if member_exposed:
-                    action = getattr(controller, name)
-                    remainder = remainder[:1] + remainder[2:]
-            if action is None:
-                if direct_is_verb:
-                    raise HTTPMethodNotAllowed
-                if exposed:
-                    raise mismatch
+        if verb in ('get', 'head'):
+            names = ('get_one', 'get') if remainder else ('get_all', 'get', 'index')
+            if verb == 'head':
+                names = ('head',) + names
+            return self._find_first_exposed(controller, names)
+        if verb in ('post', 'put', 'patch', 'delete', 'options'):
+            if not remainder and verb in ('put', 'patch', 'delete'):
+                raise HTTPMethodNotAllowed
+            if remainder and verb == 'post':
+                raise HTTPMethodNotAllowed
+            action = self._find_first_exposed(controller, (verb,))
+            if action is None and verb == 'patch':
+                raise HTTPMethodNotAllowed
+            if action is None and verb in ('put', 'delete') and not state._notfound_stack:
+                raise HTTPMethodNotAllowed
+            return action
+        return None
 
-        if action is None and len(remainder) <= 1:
-            if verb in ('get', 'head'):
-                names = ('get_one', 'get') if remainder else ('get_all', 'get', 'index')
-                if verb == 'head':
-                    names = ('head',) + names
-                action = self._find_first_exposed(controller, names)
-            elif verb in ('post', 'put', 'patch', 'delete', 'options'):
-                if not remainder and verb in ('put', 'patch', 'delete'):
-                    raise HTTPMethodNotAllowed
-                if remainder and verb == 'post':
-                    raise HTTPMethodNotAllowed
-                action = self._find_first_exposed(controller, (verb,))
-                if action is None and verb == 'post':
-                    return self._dispatch_fallback(state, missing=HTTPMethodNotAllowed)
-                if action is None and verb == 'patch':
-                    raise HTTPMethodNotAllowed
-                if action is None and verb != 'options' and not state._notfound_stack:
-                    raise HTTPMethodNotAllowed
-
-        if action is None:
-            return self._dispatch_fallback(state)
+    def _validate_and_set_action(self, state, action, remainder, mismatch):
+        """Record the selected action or raise the mismatch error without falling back."""
         if not self._matches_action_args(action, state.params, remainder):
             raise mismatch
         state.set_action(action, remainder)
         return state
 
     def _dispatch_fallback(self, state, *, missing=HTTPNotFound):
+        """Try defaults and lookups from the most recently entered controller back.
+
+        A lookup may decline with 404 when exhaustion should return 405 instead.
+        Once it hands off to a child, that child's result or error is final here.
+        """
         while state._notfound_stack:
             kind, callback, args, _ = state._notfound_stack.pop()
             if kind == 'default':
@@ -103,6 +139,7 @@ class RestDispatcher(ObjectDispatcher):
         raise missing
 
     def _matches_action_args(self, action, params, remainder):
+        """Check whether the action accepts the inputs without changing what it receives."""
         if not _needs_native_binding(action):
             return method_matches_args(action, params, remainder, self._use_lax_params)
         action_signature = signature(action)
@@ -128,6 +165,11 @@ class RestDispatcher(ObjectDispatcher):
                 return getattr(controller, method)
 
     def _check_for_sub_controllers(self, state, remainder):
+        """Use the member handler's signature to locate a child mount after parent IDs.
+
+        Record those IDs as routing arguments before delegating to the child.
+        Without a mount, return None so the path can still name a custom action.
+        """
         controller = state.controller
         for name in ('get_one', 'get'):
             method = getattr(controller, name, None)
