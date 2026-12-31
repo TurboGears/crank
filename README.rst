@@ -19,6 +19,21 @@ All licenses allow for non-commercial and commercial use.
 ChangeLog
 --------------
 
+0.10.0
+~~~~~~
+
+- Breaking: REST resource handlers are selected by HTTP method and URL shape.
+  POST creates at the collection URL; PUT, PATCH, and DELETE target a member.
+  HEAD follows GET unless the controller defines an exposed ``head`` handler.
+- Supported REST method names (GET, HEAD, OPTIONS, POST, PUT, PATCH, and DELETE)
+  are reserved in URL action positions and return 405 even without a handler.
+  Child controller mounts may still use these names. Implicit verb-prefixed
+  routing and the ``post_delete`` and ``get_delete`` fallbacks are gone.
+  Explicitly exposed verb-prefixed names still work as custom routes, subject
+  to the application's allowed-method rules.
+- This breaks REST routes used by the deprecated tgext.crud and tgext.admin
+  extensions. Plain object dispatch is unchanged.
+
 0.9.0
 ~~~~~
 
