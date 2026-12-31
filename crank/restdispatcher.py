@@ -3,7 +3,6 @@ from functools import lru_cache
 from inspect import Parameter, isfunction, isroutine, signature
 
 from webob.exc import HTTPBadRequest, HTTPMethodNotAllowed, HTTPNotFound
-from webob.multidict import MultiDict
 
 from crank.objectdispatcher import ObjectDispatcher
 from crank.util import get_argspec, method_matches_args
@@ -22,9 +21,6 @@ class RestDispatcher(ObjectDispatcher):
         self._enter_controller(state, remainder)
         if not hasattr(state, 'http_method'):
             state.http_method = state.request.method.lower()
-            # WebOb's params are read-only and can have repeated values.
-            if '_method' in state.params:
-                state.set_params(MultiDict((k, v) for k, v in state.params.items() if k != '_method'))
 
         controller = state.controller
         verb = state.http_method

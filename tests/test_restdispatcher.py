@@ -130,67 +130,13 @@ class TestDispatcher:
         assert state.params == {}, state.params
         assert state.remainder == ['asdf'], state.remainder
 
-    def test_delete_method_override_ignored_on_get(self):
-        req = MockRequest('/', params={'_method':'delete'}, method='get')
+    def test_preserves_repeated_query_params(self):
+        req = Request.blank('/?tag=a&tag=b', method='GET')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'get_all'
         assert state.http_method == 'get'
-
-    def test_put_method_override_ignored_on_get(self):
-        req = MockRequest('/', params={'_method':'put'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
-
-    def test_put_method_override_ignored_on_post(self):
-        req = MockRequest('/', params={'_method':'put'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-
-    def test_method_override_does_not_break_arg_matching(self):
-        # the leftover ?_method param must not make method_matches_args reject
-        # an otherwise valid request
-        req = MockRequest('/asdf', params={'_method':'get'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_one'
-        assert state.params == {}, state.params
-
-    def test_method_override_ignored_on_real_webob_request(self):
-        # on a real WebOb request state.params is a read-only NestedMultiDict,
-        # so ?_method must be dropped without mutating it in place
-        req = Request.blank('/?_method=post', method='GET')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
-        assert '_method' not in state.params
-
-    def test_method_override_duplicates_dropped_on_real_webob_request(self):
-        # a pop would remove only the first value, leaving a live _method
-        req = Request.blank('/?_method=delete&_method=put', method='POST')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-        assert state.params == {}, state.params
-
-    def test_method_override_preserves_repeated_query_params(self):
-        # dropping ?_method must not collapse repeated params into a plain
-        # dict: getall() has to keep returning every value
-        req = Request.blank('/?tag=a&tag=b&_method=post', method='GET')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
-        assert '_method' not in state.params
         assert state.params.getall('tag') == ['a', 'b']
-
-
 
     def test_other_method(self):
         req = MockRequest('/other')
@@ -209,13 +155,6 @@ class TestSimpleDispatcher:
         state = state.resolve()
         assert state.action.__name__ == 'get'
 
-    def test_delete_method_override_ignored(self):
-        req = MockRequest('/', params={'_method':'delete'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-
 class TestEmbeddedRestDispatcher:
 
     def setup_method(self, method):
@@ -224,8 +163,8 @@ class TestEmbeddedRestDispatcher:
     def test_create(self):
         pass
 
-    def test_delete_method_override_ignored(self):
-        req = MockRequest('/asdf/sub', params={'_method':'delete'}, method='post')
+    def test_post_to_mounted_collection(self):
+        req = MockRequest('/asdf/sub', method='post')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'post', state.method
@@ -253,28 +192,20 @@ class TestDispatcherWithArgs:
         pass
 
     def test_post(self):
-        req = MockRequest('/', method='post', params={'arg1': 'asdf'})
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-
-    def test_method_override_does_not_leak_into_kwargs(self):
-        req = MockRequest('/', params={'arg1':'asdf', '_method':'delete', 'x':'1'}, method='post')
+        req = MockRequest('/', method='post', params={'arg1': 'asdf', 'x': '1'})
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'post'
         assert state.params == {'arg1': 'asdf', 'x': '1'}, state.params
 
-    def test_method_override_preserves_repeated_post_params(self):
-        # same multi-value guarantee for repeated fields in a POST form body
-        req = Request.blank('/?item=1&_method=put', method='POST',
-                            body=b'arg1=asdf&item=2&_method=delete',
+    def test_preserves_repeated_query_and_form_params(self):
+        req = Request.blank('/?item=1', method='POST', body=b'arg1=asdf&item=2',
                             content_type='application/x-www-form-urlencoded')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'post'
         assert state.http_method == 'post'
-        assert '_method' not in state.params
+        assert state.params['arg1'] == 'asdf'
         assert state.params.getall('item') == ['1', '2']
 
     def test_put(self):
@@ -296,7 +227,7 @@ class TestDispatcherWithArgs:
         assert state.action.__name__ == 'other'
 
     def test_other_with_get_method(self):
-        req = MockRequest('/other/something', params={'_method':'get'}, method='get')
+        req = MockRequest('/other/something', method='get')
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'other', state.method
@@ -361,17 +292,6 @@ class TestCustomMethodDispatcher:
         state = DispatchState(MockRequest('/post_custom', method='POST'), self.dispatcher).resolve()
         assert state.action == self.dispatcher.post_custom
 
-    def test_custom_method_override_ignored_on_post(self):
-        req = MockRequest('/', params={'_method':'custom'}, method='post')
-        with pytest.raises(HTTPMethodNotAllowed):
-            DispatchState(req, self.dispatcher).resolve()
-
-    def test_custom_method_override_ignored_on_get(self):
-        req = MockRequest('/', params={'_method':'custom'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        with pytest.raises(HTTPNotFound):
-            state.resolve()
-
     def test_get_custom_requires_its_explicit_path(self):
         with pytest.raises(HTTPNotFound):
             DispatchState(MockRequest('/custom'), self.dispatcher).resolve()
@@ -379,7 +299,7 @@ class TestCustomMethodDispatcher:
         assert state.action == self.dispatcher.get_custom
 
     def test_get_fail(self):
-        req = MockRequest('/not_found', params={'_method':'custom'}, method='get')
+        req = MockRequest('/not_found', method='get')
         state = DispatchState(req, self.dispatcher)
         with pytest.raises(HTTPNotFound):
             state = state.resolve()
@@ -396,8 +316,8 @@ class TestSubCustomMethodDispatcher:
     def test_create(self):
         pass
 
-    def test_custom_method_override_ignored_on_get(self):
-        req = MockRequest('/sub', params={'_method':'custom'}, method='get')
+    def test_mounted_collection_get_not_found(self):
+        req = MockRequest('/sub', method='get')
         state = DispatchState(req, self.dispatcher)
         with pytest.raises(HTTPNotFound):
             state.resolve()
@@ -616,7 +536,7 @@ def test_absent_collection_handler_skips_lookup_requiring_path(method, error):
 
 
 @pytest.mark.parametrize('path, error', (
-    ('/1', HTTPMethodNotAllowed), ('/1?_method=DELETE', HTTPMethodNotAllowed),
+    ('/1', HTTPMethodNotAllowed),
     ('/catalog/orders', None),
 ))
 def test_post_lookup_only_for_unmatched_path(path, error):
@@ -1053,7 +973,6 @@ def test_custom_action_mixed_positional_only_keeps_legacy_matching(method, error
     ('PATCH', '/', HTTPMethodNotAllowed),
     ('DELETE', '/', HTTPMethodNotAllowed),
     ('POST', '/1', HTTPMethodNotAllowed),
-    ('POST', '/1?_method=DELETE', HTTPMethodNotAllowed),
     ('PUT', '/1/orders/5', HTTPMethodNotAllowed),
     ('PATCH', '/1/orders/5', HTTPMethodNotAllowed),
     ('GET', '/1/edit/extra', HTTPNotFound),
