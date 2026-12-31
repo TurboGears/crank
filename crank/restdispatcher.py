@@ -28,25 +28,24 @@ class RestDispatcher(ObjectDispatcher):
         if not hasattr(state, 'http_method'):
             state.http_method = state.request.method.lower()
 
-        mismatch = HTTPBadRequest if state.http_method in ('post', 'put', 'patch') else HTTPNotFound
         if remainder:
-            resolved = self._dispatch_named_route(state, remainder, mismatch)
+            resolved = self._dispatch_named_route(state, remainder)
             if resolved is not None:
                 return resolved
         action = self._select_resource_action(state, remainder)
         if action is not None:
-            return self._validate_and_set_action(state, action, remainder, mismatch)
-        missing = HTTPMethodNotAllowed if not remainder and state.http_method == 'post' else HTTPNotFound
-        return self._dispatch_fallback(state, missing=missing)
+            return self._validate_and_set_action(state, action, remainder)
+        return self._dispatch_fallback(state, remainder)
 
-    def _dispatch_named_route(self, state, remainder, mismatch):
+    def _dispatch_named_route(self, state, remainder):
         """Resolve mounts before actions, since a parent ID can look like an action.
 
         Try a binding direct action before a member action. Verb handlers cannot
         be invoked by path: reject one in the member action slot, but allow a
         reserved first segment as a member ID (e.g. ``/post/edit``). Reject that
-        first segment only if no member action takes precedence. Return None
-        for an unclaimed path, not for an argument mismatch.
+        first segment only if no member action takes precedence. Once no member
+        action can take over, raise on a direct action's argument mismatch.
+        Return None only for an unclaimed path.
         """
         controller = state.controller
         mounted = self._check_for_sub_controllers(state, remainder)
@@ -70,11 +69,11 @@ class RestDispatcher(ObjectDispatcher):
             if member_exposed:
                 action = getattr(controller, name)
                 if action is not None:
-                    return self._validate_and_set_action(state, action, remainder[:1] + remainder[2:], mismatch)
+                    return self._validate_and_set_action(state, action, remainder[:1] + remainder[2:])
         if direct_is_verb:
             raise HTTPMethodNotAllowed
         if exposed:
-            raise mismatch
+            _raise_argument_mismatch(state.http_method)
         return None
 
     def _select_resource_action(self, state, remainder):
@@ -106,19 +105,22 @@ class RestDispatcher(ObjectDispatcher):
             return action
         return None
 
-    def _validate_and_set_action(self, state, action, remainder, mismatch):
-        """Record the selected action or raise the mismatch error without falling back."""
+    def _validate_and_set_action(self, state, action, remainder):
+        """Record the selected action or reject its arguments without falling back."""
         if not self._matches_action_args(action, state.params, remainder):
-            raise mismatch
+            _raise_argument_mismatch(state.http_method)
         state.set_action(action, remainder)
         return state
 
-    def _dispatch_fallback(self, state, *, missing=HTTPNotFound):
+    def _dispatch_fallback(self, state, remainder):
         """Try defaults and lookups from the most recently entered controller back.
 
-        A lookup may decline with 404 when exhaustion should return 405 instead.
-        Once it hands off to a child, that child's result or error is final here.
+        Only a collection POST can continue past a lookup's 404 and raise 405
+        on exhaustion; otherwise, propagate the lookup's 404 or raise 404 on
+        exhaustion. Once a lookup hands off to a child, that child's result
+        or error is final here.
         """
+        collection_post = not remainder and state.http_method == 'post'
         while state._notfound_stack:
             kind, callback, args, _ = state._notfound_stack.pop()
             if kind == 'default':
@@ -130,13 +132,15 @@ class RestDispatcher(ObjectDispatcher):
             except TypeError:
                 continue
             try:
-                child, remainder = callback(*args)
+                child, child_remainder = callback(*args)
             except HTTPNotFound:
-                if missing is HTTPNotFound:
+                if not collection_post:
                     raise
                 continue
-            return self._dispatch_controller(child.__class__.__name__, child, state, remainder)
-        raise missing
+            return self._dispatch_controller(child.__class__.__name__, child, state, child_remainder)
+        if collection_post:
+            raise HTTPMethodNotAllowed
+        raise HTTPNotFound
 
     def _matches_action_args(self, action, params, remainder):
         """Check whether the action accepts the inputs without changing what it receives."""
@@ -192,6 +196,12 @@ class RestDispatcher(ObjectDispatcher):
         method = getattr(controller, name, None)
         if method is not None:
             return not isroutine(method)
+
+
+def _raise_argument_mismatch(http_method):
+    if http_method in ('post', 'put', 'patch'):
+        raise HTTPBadRequest
+    raise HTTPNotFound
 
 
 def _is_http_method_handler(controller, name, exposed):
