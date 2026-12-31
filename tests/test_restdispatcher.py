@@ -628,34 +628,58 @@ def test_absent_collection_post_uses_fallback(dispatcher, action):
     assert state.action.__name__ == action
 
 
-def test_absent_collection_post_skips_lookup_requiring_path():
+@pytest.mark.parametrize('method, error', (
+    ('GET', HTTPNotFound), ('HEAD', HTTPNotFound), ('POST', HTTPMethodNotAllowed),
+))
+def test_absent_collection_handler_skips_lookup_requiring_path(method, error):
     class WithLookup(RestDispatcher):
         def _lookup(self, name):
             pytest.fail('A collection request has no path argument for this lookup')
 
-    with pytest.raises(HTTPMethodNotAllowed):
-        DispatchState(MockRequest('/', method='POST'), WithLookup()).resolve()
+    with pytest.raises(error):
+        DispatchState(MockRequest('/', method=method), WithLookup()).resolve()
 
 
-def test_member_post_skips_lookup_requiring_more_path_args():
-    class WithLookup(RestDispatcher):
-        def _lookup(self, group, name):
-            pytest.fail('A member request has only one path argument for this lookup')
-
-    with pytest.raises(HTTPMethodNotAllowed):
-        DispatchState(MockRequest('/1', method='POST'), WithLookup()).resolve()
-
-
-@pytest.mark.parametrize('error, expected', (
-    (HTTPNotFound, HTTPMethodNotAllowed), (TypeError, TypeError),
+@pytest.mark.parametrize('path, error', (
+    ('/1', HTTPMethodNotAllowed), ('/1?_method=DELETE', HTTPMethodNotAllowed),
+    ('/catalog/orders', None),
 ))
-def test_absent_collection_post_lookup_errors(error, expected):
+def test_post_lookup_only_for_unmatched_path(path, error):
+    class WithCatalog(RestDispatcher):
+        target = MockDispatcher()
+
+        def get_one(self, item):
+            pass
+
+        def _lookup(self, *args):
+            return self.target, []
+
+    controller = WithCatalog()
+    dispatch = DispatchState(Request.blank(path, method='POST'), controller)
+    if error is not None:
+        with pytest.raises(error):
+            dispatch.resolve()
+    else:
+        state = dispatch.resolve()
+        assert state.action == controller.target.post
+        assert state.remainder == []
+
+
+@pytest.mark.parametrize('method, error, expected', (
+    ('POST', HTTPNotFound, HTTPMethodNotAllowed), ('POST', TypeError, TypeError),
+    ('GET', HTTPNotFound, HTTPNotFound),
+))
+def test_absent_collection_handler_lookup_errors(method, error, expected):
+    failure = error()
+
     class WithLookup(RestDispatcher):
         def _lookup(self):
-            raise error
+            raise failure
 
-    with pytest.raises(expected):
-        DispatchState(MockRequest('/', method='POST'), WithLookup()).resolve()
+    with pytest.raises(expected) as exc:
+        DispatchState(MockRequest('/', method=method), WithLookup()).resolve()
+    if error is expected:
+        assert exc.value is failure
 
 
 def test_absent_collection_post_preserves_default_precedence():
@@ -668,8 +692,10 @@ def test_absent_collection_post_preserves_default_precedence():
     assert state.action == controller._default
 
 
-@pytest.mark.parametrize('requires_path', (True, False), ids=('requires-path', 'declines'))
-def test_absent_child_collection_post_uses_parent_default(requires_path):
+@pytest.mark.parametrize('method, requires_path', (
+    ('GET', True), ('HEAD', True), ('POST', True), ('POST', False),
+))
+def test_absent_child_collection_handler_uses_parent_default(method, requires_path):
     class LookupRequiresPath(RestDispatcher):
         def _lookup(self, name):
             pytest.fail('A collection request has no path argument for this lookup')
@@ -680,7 +706,7 @@ def test_absent_child_collection_post_uses_parent_default(requires_path):
 
     parent = AbsentBodyMethodDefaultFallbackDispatcher()
     parent.child = LookupRequiresPath() if requires_path else LookupDeclines()
-    state = DispatchState(MockRequest('/child', method='POST'), parent).resolve()
+    state = DispatchState(MockRequest('/child', method=method), parent).resolve()
     assert state.controller is parent.child
     assert state.action == parent._default
     assert state.remainder == ['child']
@@ -728,11 +754,10 @@ def test_absent_member_handler_uses_lookup(method):
     assert state.remainder == []
 
 
-@pytest.mark.parametrize('method, args', (('POST', []), ('PATCH', ['1'])))
 @pytest.mark.parametrize('path, error', (
     ('/catalog', None), ('/1', HTTPMethodNotAllowed), ('/missing_route', HTTPNotFound),
 ))
-def test_member_post_and_absent_patch_require_lookup(method, args, path, error):
+def test_absent_member_patch_requires_lookup(path, error):
     class WithCatalog(AbsentBodyMethodDefaultFallbackDispatcher):
         target = BodyMethodDispatcher()
 
@@ -740,20 +765,19 @@ def test_member_post_and_absent_patch_require_lookup(method, args, path, error):
             if name == '1':
                 raise HTTPNotFound
             if name == 'catalog':
-                return self.target, args
+                return self.target, ['1']
             return self.target, ['missing', 'route']
 
     controller = WithCatalog()
-    params = {'required': 'value'} if method == 'POST' else {}
-    dispatch = DispatchState(MockRequest(path, method=method, params=params), controller)
+    dispatch = DispatchState(MockRequest(path, method='PATCH'), controller)
     if error is not None:
         with pytest.raises(error):
             dispatch.resolve()
     else:
         state = dispatch.resolve()
         assert state.controller is controller.target
-        assert state.action == getattr(controller.target, method.lower())
-        assert state.remainder == args
+        assert state.action == controller.target.patch
+        assert state.remainder == ['1']
 
 
 def test_absent_options_without_fallback_is_not_found():

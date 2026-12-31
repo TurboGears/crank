@@ -80,23 +80,23 @@ class RestDispatcher(ObjectDispatcher):
                 if not remainder and verb in ('put', 'patch', 'delete'):
                     raise HTTPMethodNotAllowed
                 if remainder and verb == 'post':
-                    return self._dispatch_write_fallback(state)
+                    raise HTTPMethodNotAllowed
                 action = self._find_first_exposed(controller, (verb,))
                 if action is None and (
                     verb in ('post', 'patch') or (verb == 'delete' and self._is_exposed(controller, 'post_delete'))
                 ):
-                    return self._dispatch_write_fallback(state, allow_default=verb == 'post')
+                    return self._dispatch_fallback(state, allow_default=verb == 'post', missing=HTTPMethodNotAllowed)
                 if action is None and verb != 'options' and not state._notfound_stack:
                     raise HTTPMethodNotAllowed
 
         if action is None:
-            return self._dispatch_first_found_default_or_lookup(state, remainder)
+            return self._dispatch_fallback(state)
         if not self._matches_action_args(action, state.params, remainder):
             raise mismatch
         state.set_action(action, remainder)
         return state
 
-    def _dispatch_write_fallback(self, state, *, allow_default=False):
+    def _dispatch_fallback(self, state, *, allow_default=True, missing=HTTPNotFound):
         while state._notfound_stack:
             kind, callback, args, _ = state._notfound_stack.pop()
             if kind == 'default':
@@ -112,11 +112,13 @@ class RestDispatcher(ObjectDispatcher):
             try:
                 child, remainder = callback(*args)
             except HTTPNotFound as exc:
+                if missing is HTTPNotFound:
+                    raise
                 if not allow_default:
-                    raise HTTPMethodNotAllowed from exc
+                    raise missing from exc
                 continue
             return self._dispatch_controller(child.__class__.__name__, child, state, remainder)
-        raise HTTPMethodNotAllowed
+        raise missing
 
     def _matches_action_args(self, action, params, remainder):
         if not _needs_native_binding(action):
