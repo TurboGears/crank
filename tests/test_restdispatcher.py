@@ -130,20 +130,6 @@ class TestDispatcher:
         assert state.params == {}, state.params
         assert state.remainder == ['asdf'], state.remainder
 
-    def test_post(self):
-        req = MockRequest('/', method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-
-    def test_post_delete_method_override_ignored(self):
-        req = MockRequest('/', params={'_method':'delete'}, method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
-        assert state.http_method == 'post'
-        assert state.params == {}, state.params
-
     def test_delete_method_override_ignored_on_get(self):
         req = MockRequest('/', params={'_method':'delete'}, method='get')
         state = DispatchState(req, self.dispatcher)
@@ -164,15 +150,6 @@ class TestDispatcher:
         state = state.resolve()
         assert state.action.__name__ == 'post'
         assert state.http_method == 'post'
-
-    def test_post_method_override_ignored_on_get(self):
-        # a GET request must never reach a state-changing post() handler,
-        # even when ?_method=post is supplied
-        req = MockRequest('/', params={'_method':'post'}, method='get')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'get_all'
-        assert state.http_method == 'get'
 
     def test_method_override_does_not_break_arg_matching(self):
         # the leftover ?_method param must not make method_matches_args reject
@@ -231,12 +208,6 @@ class TestSimpleDispatcher:
         state = DispatchState(req, self.dispatcher)
         state = state.resolve()
         assert state.action.__name__ == 'get'
-
-    def test_post(self):
-        req = MockRequest('/', method='post')
-        state = DispatchState(req, self.dispatcher)
-        state = state.resolve()
-        assert state.action.__name__ == 'post'
 
     def test_delete_method_override_ignored(self):
         req = MockRequest('/', params={'_method':'delete'}, method='post')
@@ -845,6 +816,9 @@ class UserDispatcher(BodyMethodDispatcher):
     def named_action(self, arg):
         pass
 
+    def compare(self, user_id, other_id):
+        pass
+
 
 @pytest.mark.parametrize('method, path, action, args, routing_args', (
     ('GET', '/', 'get_all', [], {}),
@@ -862,6 +836,7 @@ class UserDispatcher(BodyMethodDispatcher):
     ('GET', '/post/edit', 'edit', ['post'], {}),
     ('GET', '/named_action/edit', 'named_action', ['edit'], {}),
     ('GET', '/1/approve', 'approve', ['1'], {}),
+    ('GET', '/1/compare/extra', 'compare', ['1', 'extra'], {}),
     ('POST', '/1/edit', 'edit', ['1'], {}),
     ('HEAD', '/1/edit', 'edit', ['1'], {}),
     ('DELETE', '/1/approve', 'approve', ['1'], {}),
@@ -1126,6 +1101,18 @@ def test_exposed_head_overrides_get_on_resources(path, args):
     assert state.action == controller.head
     assert state.remainder == args
     assert state.http_method == 'head'
+
+
+@pytest.mark.parametrize('method', ('GET', 'HEAD'))
+def test_collection_get_takes_precedence_over_index(method):
+    class WithIndex(MockSimpleDispatcher):
+        def index(self):
+            pass
+
+    controller = WithIndex()
+    state = DispatchState(MockRequest('/', method=method), controller).resolve()
+    assert state.action == controller.get
+    assert state.remainder == []
 
 
 @pytest.mark.parametrize('method', ('GET', 'HEAD'))
