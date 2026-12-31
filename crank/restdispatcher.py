@@ -85,25 +85,26 @@ class RestDispatcher(ObjectDispatcher):
         if len(remainder) > 1:
             return None
 
-        controller = state.controller
         verb = state.http_method
+        if verb not in _REST_METHODS:
+            return None
+
+        controller = state.controller
         if verb in ('get', 'head'):
             names = ('get_one', 'get') if remainder else ('get_all', 'get', 'index')
             if verb == 'head':
                 names = ('head',) + names
             return self._find_first_exposed(controller, names)
-        if verb in ('post', 'put', 'patch', 'delete', 'options'):
-            if not remainder and verb in ('put', 'patch', 'delete'):
-                raise HTTPMethodNotAllowed
-            if remainder and verb == 'post':
-                raise HTTPMethodNotAllowed
-            action = self._find_first_exposed(controller, (verb,))
-            if action is None and verb == 'patch':
-                raise HTTPMethodNotAllowed
-            if action is None and verb in ('put', 'delete') and not state._notfound_stack:
-                raise HTTPMethodNotAllowed
-            return action
-        return None
+        if not remainder and verb in ('put', 'patch', 'delete'):
+            raise HTTPMethodNotAllowed
+        if remainder and verb == 'post':
+            raise HTTPMethodNotAllowed
+        action = self._find_first_exposed(controller, (verb,))
+        if action is None and verb == 'patch':
+            raise HTTPMethodNotAllowed
+        if action is None and verb in ('put', 'delete') and not state._notfound_stack:
+            raise HTTPMethodNotAllowed
+        return action
 
     def _validate_and_set_action(self, state, action, remainder):
         """Record the selected action or reject its arguments without falling back."""
