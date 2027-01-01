@@ -25,6 +25,8 @@ ChangeLog
 - Breaking: REST resource handlers are selected by HTTP method and URL shape.
   POST creates at the collection URL; PUT, PATCH, and DELETE target a member.
   HEAD follows GET unless the controller defines an exposed ``head`` handler.
+- OPTIONS preflight requests now reach an exposed ``options()`` handler before
+  named-route resolution, restoring the 0.9.x CORS preflight contract.
 - Supported REST method names (GET, HEAD, OPTIONS, POST, PUT, PATCH, and DELETE)
   are reserved in URL action positions and return 405 even without a handler.
   Child controller mounts may still use these names. Implicit verb-prefixed

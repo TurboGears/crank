@@ -20,15 +20,22 @@ class RestDispatcher(ObjectDispatcher):
     def _dispatch(self, state, remainder=None):
         """Enter the controller before resolving mounts, named actions, or resources.
 
-        Named routes take precedence over HTTP method routing. Default and lookup
-        routes are last resorts, not retries after a selected route fails.
-        Return the resolved state without calling the selected action.
+        Named routes take precedence over HTTP method routing, except that OPTIONS
+        preflights reach an exposed options() handler before named-route resolution.
+        Default and lookup routes are last resorts, not retries after a selected route
+        fails. Return the resolved state without calling the selected action.
         """
         self._enter_controller(state, remainder)
         if not hasattr(state, 'http_method'):
             state.http_method = state.request.method.lower()
 
         if remainder:
+            if state.http_method == 'options':
+                # CORS preflights target the exact request URL. An exposed options()
+                # handler takes precedence over named actions and reserved-name 405s.
+                action = self._find_first_exposed(state.controller, ('options',))
+                if action is not None:
+                    return self._validate_and_set_action(state, action, remainder)
             resolved = self._dispatch_named_route(state, remainder)
             if resolved is not None:
                 return resolved

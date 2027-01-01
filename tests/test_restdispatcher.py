@@ -690,6 +690,27 @@ def test_absent_options_without_fallback_is_not_found():
         DispatchState(MockRequest('/', method='OPTIONS'), RestDispatcher()).resolve()
 
 
+def test_options_without_handler_preserves_named_routes():
+    controller = MockDispatcher()
+    state = DispatchState(MockRequest('/other', method='OPTIONS'), controller).resolve()
+    assert state.action == controller.other
+    assert state.remainder == []
+    with pytest.raises(HTTPMethodNotAllowed):
+        DispatchState(MockRequest('/delete', method='OPTIONS'), controller).resolve()
+
+
+def test_options_argument_mismatch_does_not_fall_back_to_named_action():
+    class WithOptions(RestDispatcher):
+        def options(self):
+            pass
+
+        def other(self):
+            pass
+
+    with pytest.raises(HTTPNotFound):
+        DispatchState(MockRequest('/other', method='OPTIONS'), WithOptions()).resolve()
+
+
 @pytest.mark.parametrize('path', ('/one/two', '/one/post_delete'))
 def test_unmatched_path_uses_default_instead_of_index(path):
     class WithIndex(AbsentBodyMethodDefaultFallbackDispatcher):
@@ -728,7 +749,7 @@ class UserDispatcher(BodyMethodDispatcher):
     def index(self, *args):
         pass
 
-    def options(self):
+    def options(self, *args, **kw):
         pass
 
     def propfind(self):
@@ -754,6 +775,11 @@ class UserDispatcher(BodyMethodDispatcher):
     ('GET', '/', 'get_all', [], {}),
     ('POST', '/', 'post', [], {}),
     ('OPTIONS', '/', 'options', [], {}),
+    ('OPTIONS', '/1', 'options', ['1'], {}),
+    ('OPTIONS', '/new', 'options', ['new'], {}),
+    ('OPTIONS', '/1/edit', 'options', ['1', 'edit'], {}),
+    ('OPTIONS', '/delete', 'options', ['delete'], {}),
+    ('OPTIONS', '/options', 'options', ['options'], {}),
     ('HEAD', '/', 'get_all', [], {}),
     ('GET', '/1', 'get_one', ['1'], {}),
     ('PUT', '/1', 'put', ['1'], {}),
@@ -994,7 +1020,6 @@ def test_user_route_errors(method, path, error):
     ('GET', '/new/delete'), ('POST', '/new/delete'),
     ('GET', '/1/orders/5/delete'), ('POST', '/delete'), ('PUT', '/post'),
     ('PATCH', '/1/delete'), ('DELETE', '/1/put'), ('HEAD', '/1/delete'),
-    ('OPTIONS', '/options'),
 ))
 def test_supported_rest_method_handlers_are_not_actions(method, path):
     with pytest.raises(HTTPMethodNotAllowed):
